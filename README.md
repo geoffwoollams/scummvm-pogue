@@ -39,7 +39,7 @@ One term is added under section 7(b) of the GPL 3: the attribution **"Based on s
 https://github.com/geoffwoollams/scummvm-pogue"** must be kept in every copy, modified version and work based on it. [NOTICE](NOTICE)
 says where. It is for scummvm-pogue's own work, not ScummVM's.
 
-The source of all it is made from is in `upstream/`, as its authors have it, each under its own licence; `upstream.txt` lists where each is
+The source of all it is made from is in `upstream/`, as its authors have it but without parts that aren't needed, each under its own licence; `upstream.txt` lists where each is
 from and which parts aren't in it. Our changes to it are in `patches/`.
 
 The instruments of General MIDI are [GeneralUser GS](https://www.schristiancollins.com/generaluser) by S. Christian Collins.
