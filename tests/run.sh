@@ -195,6 +195,21 @@ inside() {
     [[ $passed$failed =~ ^[0-9]+$ ]] || passed=0 failed=1
 }
 
+# The window's first event is read by another thread before libdecor, which draws the window's frame on some desktops, looks for it
+late() {
+    local dir=$work/late; mkdir -p "$dir"
+    command -v gcc > /dev/null && command -v gamescope > /dev/null && ldconfig -p | grep -q libdecor-0 || { echo "no gcc, gamescope or libdecor here: a late libdecor isn't tested"; return; }
+    gcc -shared -fPIC tests/late.c -o "$dir/late.so" -ldl || { bad "tests/late.c isn't built"; return; }
+    echo "60 quit" > "$dir/script"
+    # (gamescope needs a graphics card's own driver)
+    env -u LIBGL_ALWAYS_SOFTWARE -u __GLX_VENDOR_LIBRARY_NAME -u __EGL_VENDOR_LIBRARY_FILENAMES -u SCUMMVM_POGUE_PCI SDL_AUDIO_DRIVER=dummy HOME="$dir" SCUMMVM_POGUE_DATA="$dir/data" \
+        SCUMMVM_POGUE_SCRIPT="$dir/script" LATE_FILE="$dir/times" timeout -k 5 $((40 * slower)) tests/hidden-desktop.sh wayland env LD_PRELOAD="$dir/late.so" \
+        "$program" launch "$game" --windowed > "$dir/out" 2> "$dir/err"
+    local got=$?; [ $got = 0 ] && ok || bad "late: exit status $got: $(head -3 "$dir/err")"
+    [ -s "$dir/times" ] && ok || bad "late: nothing was late"
+    grep -q "another is tried" "$dir/data/log.txt" && bad "late: it waited for the window" || ok
+}
+
 # How copies find each other, in a network with nothing else in it
 searching() {
     command -v g++ > /dev/null && unshare --map-current-user --keep-caps -mn true 2> /dev/null || { echo "no compiler or no network of its own here: the search isn't tested"; return; }
@@ -203,7 +218,7 @@ searching() {
     said=$(unshare --map-current-user --keep-caps -mn bash -c "ip link set lo up; LAN_TEST_TAILSCALE=/nonexistent timeout 60 '$work/sessions'" 2>&1) && ok || bad "${said:0:2000}"
 }
 
-part 1 finding; part 2 saving; part 3 menu; part 4 wrong; part 5 twice; part 6 hanging; part 7 searching; part 8 stopped; part 9 inside
+part 1 finding; part 2 saving; part 3 menu; part 4 wrong; part 5 twice; part 6 hanging; part 7 searching; part 8 stopped; part 9 inside; part 10 late
 wait
 passed=0 failed=0
 [ "$(state_of)" = "$before" ] && ok || bad "something was written beside a game"
