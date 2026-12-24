@@ -1,0 +1,107 @@
+diff --git a/backends/events/default/default-events.cpp b/backends/events/default/default-events.cpp
+index 1179c478..211207da 100644
+--- a/backends/events/default/default-events.cpp
++++ b/backends/events/default/default-events.cpp
+@@ -358,7 +358,7 @@ Common::Keymap *DefaultEventManager::getGlobalKeymap() {
+ 	{
+ 		act = new Action("VIRT", _("Display keyboard"));
+ 		act->addDefaultInputMapping("C+F7");
+-		act->addDefaultInputMapping("JOY_BACK");
++		act->addDefaultInputMapping("JOY_LEFT_STICK");
+ 		act->setEvent(EVENT_VIRTUAL_KEYBOARD);
+ 		globalKeymap->addAction(act);
+ 	}
+diff --git a/backends/keymapper/virtual-mouse.cpp b/backends/keymapper/virtual-mouse.cpp
+index 0dbe0b99..a0fd47bc 100644
+--- a/backends/keymapper/virtual-mouse.cpp
++++ b/backends/keymapper/virtual-mouse.cpp
+@@ -39,6 +39,7 @@ VirtualMouse::VirtualMouse(EventDispatcher *eventDispatcher) :
+ 		_mouseVelocityX(0.f),
+ 		_mouseVelocityY(0.f),
+ 		_slowModifier(1.f),
++		_fastModifier(1.f),
+ 		_subPixelRemainderX(0.f),
+ 		_subPixelRemainderY(0.f),
+ 		_lastUpdateMillis(0) {
+@@ -73,8 +74,8 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 	float screenSizeSpeedModifier = screenSize.width() / (float)kDefaultScreenWidth;
+ 
+ 	// Compute the movement delta when compared to the previous update
+-	float deltaX = _subPixelRemainderX + _mouseVelocityX * _slowModifier * screenSizeSpeedModifier * 10.f;
+-	float deltaY = _subPixelRemainderY + _mouseVelocityY * _slowModifier * screenSizeSpeedModifier * 10.f;
++	float deltaX = _subPixelRemainderX + _mouseVelocityX * _slowModifier * _fastModifier * screenSizeSpeedModifier * 10.f;
++	float deltaY = _subPixelRemainderY + _mouseVelocityY * _slowModifier * _fastModifier * screenSizeSpeedModifier * 10.f;
+ 
+ 	Common::Point delta;
+ 	delta.x = deltaX;
+@@ -95,8 +96,8 @@ bool VirtualMouse::pollEvent(Event &event) {
+ 	event.type = Common::EVENT_MOUSEMOVE;
+ 	event.mouse = oldPos + delta;
+ 
+-	event.mouse.x = CLIP<int16>(event.mouse.x, 0, screenSize.width());
+-	event.mouse.y = CLIP<int16>(event.mouse.y, 0, screenSize.height());
++	event.mouse.x = CLIP<int16>(event.mouse.x, 0, screenSize.width() - 1);
++	event.mouse.y = CLIP<int16>(event.mouse.y, 0, screenSize.height() - 1);
+ 
+ 	event.relMouse.x = delta.x;
+ 	event.relMouse.y = delta.y;
+@@ -143,6 +144,9 @@ bool VirtualMouse::notifyEvent(const Event &event) {
+ 	case kCustomActionVirtualMouseSlow:
+ 		_slowModifier = 0.9f * (1.f - event.joystick.position / (float)JOYAXIS_MAX) + 0.1f;
+ 		return true;
++	case kCustomActionVirtualMouseFast:
++		_fastModifier = 1.f + 1.5f * event.joystick.position / (float)JOYAXIS_MAX;
++		return true;
+ 	default:
+ 		break;
+ 	}
+@@ -177,6 +181,11 @@ void VirtualMouse::addActionsToKeymap(Keymap *keymap) {
+ 	act->addDefaultInputMapping("JOY_RIGHT_SHOULDER");
+ 	act->setCustomBackendActionAxisEvent(VirtualMouse::kCustomActionVirtualMouseSlow);
+ 	keymap->addAction(act);
++
++	act = new Action("VMOUSEFAST", _("Speed up virtual mouse"));
++	act->addDefaultInputMapping("JOY_RIGHT_TRIGGER");
++	act->setCustomBackendActionAxisEvent(VirtualMouse::kCustomActionVirtualMouseFast);
++	keymap->addAction(act);
+ }
+ 
+ void VirtualMouse::handleAxisMotion(int16 axisPositionX, int16 axisPositionY) {
+diff --git a/backends/keymapper/virtual-mouse.h b/backends/keymapper/virtual-mouse.h
+index 00ba62ad..abb96aa4 100644
+--- a/backends/keymapper/virtual-mouse.h
++++ b/backends/keymapper/virtual-mouse.h
+@@ -64,7 +64,8 @@ private:
+ 		kCustomActionVirtualAxisDown  = 10001,
+ 		kCustomActionVirtualAxisLeft  = 10002,
+ 		kCustomActionVirtualAxisRight = 10003,
+-		kCustomActionVirtualMouseSlow = 10004
++		kCustomActionVirtualMouseSlow = 10004,
++		kCustomActionVirtualMouseFast = 10005
+ 	};
+ 
+ 	void handleAxisMotion(int16 axisPositionX, int16 axisPositionY);
+@@ -78,6 +79,7 @@ private:
+ 	float _mouseVelocityX;
+ 	float _mouseVelocityY;
+ 	float _slowModifier;
++	float _fastModifier;
+ 
+ 	float _subPixelRemainderX;
+ 	float _subPixelRemainderY;
+diff --git a/backends/vkeybd/virtual-keyboard-gui.cpp b/backends/vkeybd/virtual-keyboard-gui.cpp
+index caf620b1..425341bb 100644
+--- a/backends/vkeybd/virtual-keyboard-gui.cpp
++++ b/backends/vkeybd/virtual-keyboard-gui.cpp
+@@ -325,7 +325,10 @@ void VirtualKeyboardGUI::mainLoop() {
+ 				screenChanged();
+ 				break;
+ 			case Common::EVENT_QUIT:
+-				_system->quit();
++			case Common::EVENT_RETURN_TO_LAUNCHER:
++				// The game is told as well, once the keyboard is gone
++				_kbd->close(false);
++				eventMan->pushEvent(event);
+ 				return;
+ 			default:
+ 				break;

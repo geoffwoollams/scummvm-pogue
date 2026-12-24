@@ -1,0 +1,61 @@
+diff --git a/engines/agi/op_cmd.cpp b/engines/agi/op_cmd.cpp
+index 6d27452b..90f91406 100644
+--- a/engines/agi/op_cmd.cpp
++++ b/engines/agi/op_cmd.cpp
+@@ -1800,11 +1800,11 @@ void cmdVersion(AgiGame *state, AgiEngine *vm, uint8 *parameter) {
+ 	const char *ver2Msg =
+ 	    "\n"
+ 	    "                               \n\n"
+-	    "  ScummVM Sierra AGI v%x.%03x";
++	    "  Pogue Sierra AGI v%x.%03x";
+ 	const char *ver3Msg =
+ 	    "\n"
+ 	    "                             \n\n"
+-	    "ScummVM Sierra AGI v%x.002.%03x";
++	    "Pogue Sierra AGI v%x.002.%03x";
+ 
+ 	Common::String verMsg = TITLE " v%s";
+ 
+diff --git a/gui/message.cpp b/gui/message.cpp
+index a2659e23..b618872d 100644
+--- a/gui/message.cpp
++++ b/gui/message.cpp
+@@ -38,6 +38,29 @@ enum {
+ 
+ // TODO: The default button should be visibly distinct from the alternate button
+ 
++// Messages use the name Pogue
++static Common::U32String withoutName(const Common::U32String &text) {
++#ifdef POGUE_BACKEND
++	static const char name[] = "ScummVM";
++	static const uint length = sizeof(name) - 1;
++	Common::U32String result;
++	for (uint i = 0; i < text.size(); ++i) {
++		uint same = 0;
++		while (same < length && i + same < text.size() && text[i + same] == (byte)name[same])
++			++same;
++		if (same == length) {
++			result += Common::U32String("Pogue");
++			i += length - 1;
++		} else {
++			result += text[i];
++		}
++	}
++	return result;
++#else
++	return text;
++#endif
++}
++
+ void MessageDialog::init(const Common::U32String &message,
+ 						 const Common::U32String &defaultButton,
+ 						 const Common::U32StringArray &altButtons,
+@@ -45,7 +68,7 @@ void MessageDialog::init(const Common::U32String &message,
+ 						 const char *url,
+ 						 const Common::U32String &extraMessage) {
+ 	// message widgets will be created in reflowLayout as needed
+-	_message = message;
++	_message = withoutName(message);
+ 	_alignment = alignment;
+ 	_url = url;
+ 	_extraMessage = nullptr;

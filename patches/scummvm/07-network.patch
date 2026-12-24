@@ -1,0 +1,2064 @@
+diff --git a/backends/networking/enet/enet.cpp b/backends/networking/enet/enet.cpp
+index bb3b59af..7925efe8 100644
+--- a/backends/networking/enet/enet.cpp
++++ b/backends/networking/enet/enet.cpp
+@@ -30,6 +30,17 @@
+ namespace Networking {
+ namespace ENet {
+ 
++// Packets that fit through a VPN, whose network may take less than others, and nobody can fill the memory
++static void setLimits(ENetHost *host) {
++	host->mtu = 1200;
++	host->maximumPacketSize = 512 * 1024;
++	host->maximumWaitingData = 2 * 1024 * 1024;
++#if defined(IP_MTU_DISCOVER) && defined(IP_PMTUDISC_DONT)
++	int fragments = IP_PMTUDISC_DONT;
++	setsockopt(host->socket, IPPROTO_IP, IP_MTU_DISCOVER, &fragments, sizeof(fragments));
++#endif
++}
++
+ ENet::ENet() {
+ 	_initialized = false;
+ }
+@@ -68,6 +79,7 @@ Host *ENet::createHost(const Common::String &address, int port, int numClients,
+ 		return nullptr;
+ 	}
+ 
++	setLimits(_host);
+ 	return new Host(_host);
+ }
+ 
+@@ -84,6 +96,8 @@ Host *ENet::connectToHost(const Common::String &hostAddress, int hostPort, const
+ 		return nullptr;
+ 	}
+ 
++	setLimits(enetHost);
++
+ 	ENetAddress enetAddress;
+ 	if (address == "255.255.255.255") {
+ 		enetAddress.host = ENET_HOST_BROADCAST;
+@@ -99,6 +113,7 @@ Host *ENet::connectToHost(const Common::String &hostAddress, int hostPort, const
+ 	ENetEvent event;
+ 	if (enet_host_service(enetHost, &event, timeout) > 0 && event.type == ENET_EVENT_TYPE_CONNECT) {
+ 		debug(1, "ENet: Connection to %s:%d succeeded.", address.c_str(), port);
++		enet_peer_timeout(enetPeer, 0, 5000, 12000);
+ 		return new Host(enetHost, enetPeer);
+ 	}
+ 	warning("ENet: Connection to %s:%d failed", address.c_str(), port);
+diff --git a/backends/networking/enet/host.cpp b/backends/networking/enet/host.cpp
+index 62c5a41f..d4d5ef61 100644
+--- a/backends/networking/enet/host.cpp
++++ b/backends/networking/enet/host.cpp
+@@ -32,6 +32,7 @@ Host::Host(ENetHost *host) {
+ 	_serverPeer = nullptr;
+ 	_recentHost = "";
+ 	_recentPort = 0;
++	_recentPeer = -1;
+ 	_recentPacket = nullptr;
+ }
+ 
+@@ -40,6 +41,7 @@ Host::Host(ENetHost *host, ENetPeer *serverPeer) {
+ 	_serverPeer = serverPeer;
+ 	_recentHost = "";
+ 	_recentPort = 0;
++	_recentPeer = -1;
+ 	_recentPacket = nullptr;
+ }
+ 
+@@ -51,15 +53,22 @@ Host::~Host() {
+ 
+ uint8 Host::service(int timeout) {
+ 	ENetEvent event;
+-	enet_host_service(_host, &event, timeout);
++	_recentPeer = -1;
++	if (enet_host_service(_host, &event, timeout) <= 0)
++		return ENET_EVENT_TYPE_NONE;
+ 
+ 	if (event.type > ENET_EVENT_TYPE_NONE) {
++		_recentPeer = event.peer - _host->peers;
+ 		char hostName[50];
+ 		if (enet_address_get_host_ip(&event.peer->address, hostName, 50) == 0)
+ 			_recentHost = Common::String(hostName);
+ 		_recentPort = event.peer->address.port;
+ 	}
+ 
++	// One that says nothing any more is given up after 12 seconds at most, in place of 30
++	if (event.type == ENET_EVENT_TYPE_CONNECT)
++		enet_peer_timeout(event.peer, 0, 5000, 12000);
++
+ 	if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+ 		if (_recentPacket)
+ 			destroyPacket();
+@@ -92,14 +101,17 @@ bool Host::connectPeer(const Common::String &address, int port, int timeout, int
+ }
+ 
+ void Host::disconnectPeer(int peerIndex) {
++	if (peerIndex < 0 || peerIndex >= (int)_host->peerCount)
++		return;
+ 	// calling _later will ensure that all the queued packets are sent before disconnecting.
+ 	enet_peer_disconnect_later(&_host->peers[peerIndex], 0);
+ 	enet_host_flush(_host);
+ 
+ 	if (_serverPeer) {
+-		// Allow 3 seconds for disconnection to succeed and drop incoming packets
+-		uint tickCount = 0;
+-		while(tickCount < 3000) {
++		// Allow a second for disconnection to succeed and drop incoming packets. The player is waiting, and
++		// the other may be gone already
++		const uint32 start = g_system->getMillis();
++		while (g_system->getMillis() - start < 1000) {
+ 			switch(service(0)) {
+ 			case ENET_EVENT_TYPE_RECEIVE:
+ 				destroyPacket();
+@@ -109,11 +121,49 @@ void Host::disconnectPeer(int peerIndex) {
+ 				return;
+ 			}
+ 			g_system->delayMillis(5);
+-			tickCount += 1;
+ 		}
+ 	}
+ }
+ 
++static Host::Answer s_answer;
++
++static int intercept(ENetHost *host, ENetEvent *event) {
++	byte answer[256];
++	bool ours = false;
++	int size = s_answer ? s_answer(host->receivedData, host->receivedDataLength, answer, sizeof(answer), &ours) : 0;
++	if (size > 0) {
++		ENetBuffer buffer;
++		buffer.data = answer;
++		buffer.dataLength = size;
++		enet_socket_send(host->socket, &host->receivedAddress, &buffer, 1);
++	}
++	return ours ? 1 : 0;
++}
++
++void Host::setAnswer(Answer answer) {
++	s_answer = answer;
++	_host->intercept = intercept;
++}
++
++void Host::disconnectAll() {
++	bool any = false;
++	for (uint i = 0; i < _host->peerCount; i++) {
++		if (_host->peers[i].state != ENET_PEER_STATE_DISCONNECTED) {
++			enet_peer_disconnect_later(&_host->peers[i], 0);
++			any = true;
++		}
++	}
++	// They confirm it, which takes a moment. Who doesn't finds out by itself
++	uint32 start = g_system->getMillis();
++	while (any && g_system->getMillis() - start < 500) {
++		if (service(5) == ENET_EVENT_TYPE_RECEIVE)
++			destroyPacket();
++		any = false;
++		for (uint i = 0; i < _host->peerCount; i++)
++			any = any || _host->peers[i].state != ENET_PEER_STATE_DISCONNECTED;
++	}
++}
++
+ Common::String Host::getHost() {
+ 	return _recentHost;
+ }
+@@ -152,15 +202,21 @@ bool Host::send(const char *data, int peerIndex, int channel, bool reliable) {
+ 	if (_serverPeer) {
+ 		peer = _serverPeer;
+ 	} else {
+-		if (peerIndex > (int)_host->peerCount) {
+-			warning("ENet: Peer index (%d) is too high", peerIndex);
++		if (peerIndex < 0 || peerIndex >= (int)_host->peerCount) {
++			warning("ENet: There is no peer %d", peerIndex);
+ 			return false;
+ 		}
+ 		peer = &_host->peers[peerIndex];
+ 	}
+ 
+ 	ENetPacket *packet = enet_packet_create(const_cast<char *>(data), strlen(data), (reliable) ? ENET_PACKET_FLAG_RELIABLE : 0);
+-	enet_peer_send(peer, channel, packet);
++	if (!packet)
++		return false;
++	if (enet_peer_send(peer, channel, packet) < 0) {
++		// (then it is still ours)
++		enet_packet_destroy(packet);
++		return false;
++	}
+ 
+ 	enet_host_flush(_host);
+ 	return true;
+diff --git a/backends/networking/enet/host.h b/backends/networking/enet/host.h
+index 524356cf..482b645e 100644
+--- a/backends/networking/enet/host.h
++++ b/backends/networking/enet/host.h
+@@ -109,6 +109,18 @@ public:
+ 	 */
+ 	bool sendRawData(const Common::String &address, int port, const char *data);
+ 
++	/**
++	 * What to do with messages that come to our port from outside the ENet protocol.
++	 * It writes an answer and returns its length, 0 for none; *ours is set if ENet needn't see the message.
++	 */
++	typedef int (*Answer)(const byte *message, uint size, byte *answer, uint room, bool *ours);
++	void setAnswer(Answer answer);
++
++	/**
++	 * Disconnects everybody, after what is still to be sent to them.
++	 */
++	void disconnectAll();
++
+ 	/**
+ 	 * Gets the host name of a peer that have recently connected, disconnected or received packet from.
+ 	 * @return String containing the host name.
+@@ -121,6 +133,11 @@ public:
+ 	 * @note service() must be called and returned > 0 for this function to work.
+ 	 */
+ 	int getPort();
++	/**
++	 * Gets the index of the peer the latest event was about.
++	 * @retval -1 if there was no event.
++	 */
++	int getPeerIndex() const { return _recentPeer; }
+ 
+ 	/**
+ 	 * Gets an index from a connected peer.
+@@ -164,6 +181,7 @@ private:
+ 	 * @see getPort()
+ 	*/
+ 	int _recentPort;
++	int _recentPeer;
+ 	/**
+ 	 * String containing the recent host name connected, disconnected or received from.
+ 	 * @see getPacketData()
+diff --git a/engines/scumm/he/moonbase/map_main.cpp b/engines/scumm/he/moonbase/map_main.cpp
+index d98dd9ca..cb4dfbb7 100644
+--- a/engines/scumm/he/moonbase/map_main.cpp
++++ b/engines/scumm/he/moonbase/map_main.cpp
+@@ -169,10 +169,23 @@ bool Map::generateMapWithInfo(Common::String encodedMap, uint8 generator, int se
+ 
+ 	// Decode base64 encoded map file
+ 	debug(2, "Map: Generating map with base64: encodedMap: %s, generator = %d, seed = %d, mapSize = %d, tileset = %d , energy = %d, terrain = %d, water = %d.", encodedMap.c_str(), generator, getSeed(), mapSize, tileset, energy, terrain, water);
++	// (it comes from another computer: a map of any other length would go past the end of ours)
++	// (nor may it have more '=' at its end than belong there, as those aren't counted when it is decoded)
++	const uint padding = (3 - sizeof(MapFile) % 3) % 3;
++	if (encodedMap.size() != (sizeof(MapFile) + 2) / 3 * 4 || encodedMap.findFirstOf('=') != (padding ? encodedMap.size() - padding : Common::String::npos)) {
++		warning("Map: The map has the wrong size");
++		_encodedMap = "";
++		_generator = 0;
++		return false;
++	}
+ 	_generatedMap = new MapFile();
+ 	bool success = Common::b64DecodeData(encodedMap, _generatedMap);
+ 	if (!success) {
+ 		warning("Map: Error has occurred while decoding map data from base64");
++		delete _generatedMap;
++		_generatedMap = nullptr;
++		_encodedMap = "";
++		_generator = 0;
+ 		return false;
+ 	}
+ 	_mapGenerated = true;
+diff --git a/engines/scumm/he/net/net_main.cpp b/engines/scumm/he/net/net_main.cpp
+index f8f7c814..917ef019 100644
+--- a/engines/scumm/he/net/net_main.cpp
++++ b/engines/scumm/he/net/net_main.cpp
+@@ -20,6 +20,7 @@
+  */
+ 
+ #include "common/config-manager.h"
++#include "common/ptr.h"
+ 
+ #include "scumm/he/intern_he.h"
+ 
+@@ -30,6 +31,8 @@
+ #include "scumm/he/net/net_main.h"
+ #include "scumm/he/net/net_defines.h"
+ 
++#include "backends/platform/pogue/sessions.h"
++
+ namespace Scumm {
+ 
+ Net::Net(ScummEngine_v90he *vm) : _latencyTime(1), _fakeLatency(false), _vm(vm) {
+@@ -40,20 +43,9 @@ Net::Net(ScummEngine_v90he *vm) : _latencyTime(1), _fakeLatency(false), _vm(vm)
+ 	if (_vm->_game.variant)
+ 		_gameVersion = _vm->_game.variant; // 1.0/1.1/Demo
+ 
+-	_tmpbuffer = (byte *)malloc(MAX_PACKET_SIZE);
+-
+ 	_enet = nullptr;
+ 
+ 	_sessionHost = nullptr;
+-	_broadcastSocket = nullptr;
+-
+-	_sessionServerAddress = Address {"multiplayer.scummvm.org", 9120};
+-	_forcedAddress = false;
+-
+-	_sessionServerPeer = -1;
+-	_sessionServerHost = nullptr;
+-	_gotSessions = false;
+-	_isRelayingGame = false;
+ 
+ 	_numUsers = 0;
+ 	_numBots = 0;
+@@ -67,7 +59,6 @@ Net::Net(ScummEngine_v90he *vm) : _latencyTime(1), _fakeLatency(false), _vm(vm)
+ 	_myUserId = -1;
+ 	_fromUserId = -1;
+ 
+-	_sessionId = -1;
+ 	_isHost = false;
+ 	_isShuttingDown = false;
+ 	_sessionName = Common::String();
+@@ -82,46 +73,93 @@ Net::Net(ScummEngine_v90he *vm) : _latencyTime(1), _fakeLatency(false), _vm(vm)
+ 	_mapWater = 0;
+ 	_encodedMap = Common::String();
+ 
+-	_hostPort = 0;
+-
+ 	_hostDataQueue = Common::Queue<Common::JSONValue *>();
+-	_peerIndexQueue = Common::Queue<int>();
++	_joinable = false;
+ }
+ 
+ Net::~Net() {
+-	free(_tmpbuffer);
+ 	closeProvider();
++	pogue::sessions::StopSearch();
+ }
+ 
+-Net::Address Net::getAddressFromString(Common::String addressStr) {
+-	Address address;
+-	int portPos = addressStr.findFirstOf(":");
+-	if (portPos > -1) {
+-		address.port = atoi(addressStr.substr(portPos + 1).c_str());
+-		address.host = addressStr.substr(0, portPos);
+-	} else {
+-		// Assume that the string has no port defined.
+-		address.host = addressStr;
+-		address.port = 0;
++// A name in a message: quotation marks would end it there
++static Common::String quoted(const Common::String &text) {
++	Common::String result = "\"";
++	for (char c : text) {
++		if (c == '"' || c == '\\')
++			result += '\\';
++		result += ((byte)c < ' ') ? ' ' : c;
+ 	}
+-	return address;
++	return result + "\"";
+ }
+ 
+-Common::String Net::getStringFromAddress(Address address) {
+-	return Common::String::format("%s:%d", address.host.c_str(), address.port);
++// What others send can be anything: a number of the object, false when it has none of that name or it isn't one
++static bool getNumber(const Common::JSONObject &object, const char *name, int &value) {
++	if (!object.contains(name) || !object[name]->isIntegerNumber())
++		return false;
++	long long int number = object[name]->asIntegerNumber();
++	if (number < INT_MIN || number > (long long int)UINT_MAX)
++		return false;
++	value = (int)(uint32)number;
++	return true;
+ }
+ 
+-void Net::setSessionServer(Common::String sessionServer) {
+-	debugC(DEBUG_NETWORK, "Net::setSessionServer(\"%s\")", sessionServer.c_str());
++static bool getText(const Common::JSONObject &object, const char *name, Common::String &value) {
++	if (!object.contains(name) || !object[name]->isString())
++		return false;
++	value = object[name]->asString();
++	return true;
++}
+ 
+-	_forcedAddress = true;
+-	ConfMan.setBool("enable_session_server", true);
+-	ConfMan.setBool("enable_lan_broadcast", false);
++// Whether a message of the game has everything that is read from it, in sizes there is room for
++bool Net::isGameData(const Common::JSONObject &root) {
++	int number, type;
++	if (!getNumber(root, "from", number) || !getNumber(root, "to", number) || !getNumber(root, "toparam", number) ||
++		!getNumber(root, "type", type) || !root.contains("reliable") || !root["reliable"]->isBool() ||
++		!root.contains("data") || !root["data"]->isObject())
++		return false;
++	const Common::JSONObject &data = root["data"]->asObject();
++	const char *listName = (type == PACKETTYPE_REMOTESENDSCUMMARRAY) ? "data" : "params";
++	uint wanted = 0;
++	if (type == PACKETTYPE_REMOTESENDSCUMMARRAY) {
++		int acrossMin, acrossMax, downMin, downMax, arrayType;
++		if (!getNumber(data, "dim1start", acrossMin) || !getNumber(data, "dim1end", acrossMax) ||
++			!getNumber(data, "dim2start", downMin) || !getNumber(data, "dim2end", downMax) ||
++			!getNumber(data, "type", arrayType))
++			return false;
++		if (acrossMin < 0 || acrossMax < acrossMin || acrossMax > 0xFFFF || downMin < 0 || downMax < downMin || downMax > 0xFFFF)
++			return false;
++		if (arrayType != ScummEngine_v90he::kByteArray && arrayType != ScummEngine_v90he::kStringArray &&
++			arrayType != ScummEngine_v90he::kIntArray && arrayType != ScummEngine_v90he::kDwordArray)
++			return false;
++		uint64 size = (uint64)(acrossMax - acrossMin + 1) * (downMax - downMin + 1);
++		if (size > 0xFFFF)
++			return false;
++		wanted = (uint)size;
++	} else if (type != PACKETTYPE_REMOTESTARTSCRIPT) {
++		return false;
++	}
++	if (!data.contains(listName) || !data[listName]->isArray())
++		return false;
++	const Common::JSONArray &list = data[listName]->asArray();
++	if (type == PACKETTYPE_REMOTESENDSCUMMARRAY ? list.size() != wanted : (list.empty() || list.size() > NUM_SCRIPT_LOCAL))
++		return false;
++	for (uint i = 0; i < list.size(); i++) {
++		if (!list[i]->isIntegerNumber())
++			return false;
++	}
++	return true;
++}
+ 
+-	_sessionServerAddress = getAddressFromString(sessionServer);
+-	// Set port to default if not defined.
+-	if (!_sessionServerAddress.port)
+-		_sessionServerAddress.port = 9120;
++// Whoever looks for a game asks at the port it is played at
++static int answerSearch(const byte *message, uint size, byte *answer, uint room, bool *ours) {
++	return (int)pogue::sessions::Answer(message, size, answer, room, ours);
++}
++
++void Net::describeSession() {
++	bool open = _isHost && _sessionHost && _joinable && _numUsers > 0 && getTotalPlayers() < _maxPlayers;
++	pogue::sessions::Describe(_gameName.c_str(), (_gameVersion + "/" NETWORK_VERSION).c_str(), _sessionName.c_str(),
++		open ? getTotalPlayers() : 0, _mapGenerator > 0);
+ }
+ 
+ int Net::hostGame(char *sessionName, char *userName) {
+@@ -136,7 +174,7 @@ int Net::hostGame(char *sessionName, char *userName) {
+ 			closeProvider();
+ 		}
+ 	} else {
+-		_vm->displayMessage("Error creating session \"%s\"", userName );
++		_vm->displayMessage("Error creating session \"%s\"", sessionName);
+ 
+ 		closeProvider();
+ 	}
+@@ -146,86 +184,51 @@ int Net::hostGame(char *sessionName, char *userName) {
+ 
+ int Net::joinGame(Common::String IP, char *userName) {
+ 	debugC(DEBUG_NETWORK, "Net::joinGame(\"%s\", \"%s\")", IP.c_str(), userName); // PN_JoinTCPIPGame
+-	Address address = getAddressFromString(IP);
+-	bool getGeneratedMap = false;
+-
+-	bool isLocal = false;
+-	// TODO: 20-bit block address (172.16.0.0 – 172.31.255.255)
+-	if (address.host == "127.0.0.1" || address.host == "localhost" || address.host == "255.255.255.255" ||
+-		address.host.matchString("10.*.*.*") || address.host.matchString("192.168.*.*")) {
+-		isLocal = true;
+-	}
+-
+-	if (isLocal) {
+-		if (!address.port) {
+-			// Local connection with no port specified.  Send a session request to get port:
+-			startQuerySessions(false);
+-			if (!_broadcastSocket) {
+-				return 0;
+-			}
+-
+-			_sessions.clear();
+-			_broadcastSocket->send(address.host.c_str(), 9130, "{\"cmd\": \"get_session\"}");
+-
+-			uint tickCount = 0;
+-			while (!_sessions.size()) {
+-				serviceBroadcast();
+-				// Wait for one second for response before giving up
+-				tickCount += 5;
+-				g_system->delayMillis(5);
+-				if (tickCount >= 1000)
+-					break;
+-			}
+-
+-			if (!_sessions.size())
+-				return 0;
+-
+-			if (address.host == "255.255.255.255")
+-				address.host = _sessions[0].host;
+-			address.port = _sessions[0].port;
+-			getGeneratedMap = _sessions[0].getGeneratedMap;
+-
+-			stopQuerySessions();
+-		}
+-		// We got our address and port, attempt connection:
+-		if (connectToSession(address.host, address.port, getGeneratedMap)) {
+-			// Connected, add our user.
+-			return addUser(userName, userName);
+-		} else {
+-			warning("NETWORK: Failed to connect to %s:%d", address.host.c_str(), address.port);
++	// Where it is is found by looking for it, as for any other
++	if (!startQuerySessions())
++		return 0;
++	uint32 start = g_system->getMillis();
++	do {
++		updateQuerySessions();
++		for (uint i = 0; i < _sessions.size(); i++) {
++			if (IP.empty() || IP == "255.255.255.255" || IP == "localhost" || _sessions[i].host == IP)
++				return joinSession(i) ? addUser(userName, userName) : 0;
+ 		}
+-	} else {
+-		warning("STUB: joinGame: Public IP connection %s", address.host.c_str());
+-	}
+-
++	} while (g_system->getMillis() - start < 3000);
++	warning("NETWORK: No game found at %s", IP.c_str());
+ 	return 0;
+ }
+ 
+ bool Net::connectToSession(Common::String address, int port, bool queryGeneratedMap) {
+-	if (_hostPort)
+-		_sessionHost = _enet->connectToHost("0.0.0.0", _hostPort, address, port);
+-	else
+-		_sessionHost = _enet->connectToHost(address, port);
++	_sessionHost = _enet->connectToHost(address, port);
+ 	if (!_sessionHost)
+ 		return false;
++	pogue::link::SetLinked(true);
+ 
++	if (_gameName == "moonbase") {
++		// (one that was made for an earlier game isn't this one's)
++		_vm->_moonbase->_map->deleteMap();
++	}
+ 	if (_gameName == "moonbase" && queryGeneratedMap) {
+ 		Common::String queryMap = Common::String("{\"cmd\":\"query_map\"}");
+ 
+ 		_sessionHost->send(queryMap.c_str(), 0, 0, true);
+ 
+-		uint tickCount = 0;
+-		while (_vm->_moonbase->_map->getGenerator() > 0) {
++		// Wait for five seconds for map data before giving up
++		uint32 start = g_system->getMillis();
++		while (_sessionHost && _vm->_moonbase->_map->getGenerator() <= 0 && g_system->getMillis() - start < 5000) {
+ 			remoteReceiveData();
+-			// Wait for five seconds for map data before giving up
+-			tickCount += 5;
+ 			g_system->delayMillis(5);
+-			if (tickCount >= 5000)
+-				break;
++		}
++		if (_vm->_moonbase->_map->getGenerator() <= 0) {
++			warning("NETWORK: The host's map didn't come");
++			if (_sessionHost)
++				endSession();
++			return false;
+ 		}
+ 	}
+ 
+-	return true;
++	return _sessionHost != nullptr;
+ }
+ 
+ int Net::addUser(char *shortName, char *longName) {
+@@ -233,39 +236,32 @@ int Net::addUser(char *shortName, char *longName) {
+ 	// TODO: What's the difference between shortName and longName?
+ 
+ 	if (_isHost) {
+-		if (getTotalPlayers() > 4) {
++		if (getTotalPlayers() >= _maxPlayers) {
+ 			// We are full.
+ 			return 0;
+ 		}
+ 		_userIdToName[++_userIdCounter] = longName;
+ 		_numUsers++;
+-		if (_sessionId && _sessionServerPeer > -1) {
+-			// Update player count to session server {
+-			Common::String updatePlayers = Common::String::format(
+-				"{\"cmd\":\"update_players\",\"game\":\"%s\",\"version\":\"%s\",\"players\":%d}",
+-				_gameName.c_str(), _gameVersion.c_str(), getTotalPlayers());
+-			_sessionHost->send(updatePlayers.c_str(), _sessionServerPeer);
+-		}
++		describeSession();
+ 		return 1;
+ 	}
+ 
+ 	// Client:
+ 	if (_myUserId != -1)
+ 		return 1;
++	if (!_sessionHost)
++		return 0;
+ 
+ 	Common::String addUser = Common::String::format(
+-		"{\"cmd\":\"add_user\",\"name\":\"%s\"}", longName);
++		"{\"cmd\":\"add_user\",\"name\":%s}", quoted(longName).c_str());
+ 
+ 	_sessionHost->send(addUser.c_str(), 0, 0, true);
+ 
+-	uint tickCount = 0;
+-	while (_myUserId == -1) {
++	// Wait for five seconds for our user id before giving up. The host may hang up meanwhile
++	uint32 start = g_system->getMillis();
++	while (_sessionHost && _myUserId == -1 && g_system->getMillis() - start < 5000) {
+ 		remoteReceiveData();
+-		// Wait for five seconds for our user id before giving up
+-		tickCount += 5;
+ 		g_system->delayMillis(5);
+-		if (tickCount >= 5000)
+-			break;
+ 	}
+ 	return (_myUserId > -1) ? 1 : 0;
+ }
+@@ -292,23 +288,27 @@ int Net::whoAmI() {
+ int Net::createSession(char *name) {
+ 	debugC(DEBUG_NETWORK, "Net::createSession(\"%s\")", name); // PN_CreateSession
+ 
+-	if (!_enet) {
++	if (!initProvider() || !pogue::sessions::Allowed()) {
+ 		return 0;
+-	};
++	}
++	if (_sessionHost)
++		endSession();
++	pogue::sessions::StopSearch();
+ 
+-	_sessionId = -1;
+ 	_sessionName = name;
+-	// Normally we would do only one peer or three peers but we are reserving one
+-	// for our connection to the session server.
+-	_sessionHost = _enet->createHost("0.0.0.0", 0, _maxPlayers + 1);
++	// Each copy on this computer has a port of its own. One peer more than there are players, to turn somebody away
++	for (int i = 0; i < pogue::sessions::PORTS && !_sessionHost; i++)
++		_sessionHost = _enet->createHost("0.0.0.0", pogue::sessions::FIRST_PORT + i, _maxPlayers);
+ 
+ 	if (!_sessionHost) {
+ 		return 0;
+ 	}
++	_sessionHost->setAnswer(answerSearch);
+ 
+ 	_isHost = true;
++	_joinable = true;
++	pogue::link::SetLinked(true);
+ 
+-	Common::String mapData = "{}";
+ 	if (_gameName == "moonbase") {
+ 		Map *map = _vm->_moonbase->_map;
+ 		if (map->generateNewMap()) {
+@@ -321,46 +321,6 @@ int Net::createSession(char *name) {
+ 			_mapTerrain = map->getTerrain();
+ 			_mapWater = map->getWater();
+ 			_encodedMap = map->getEncodedMap();
+-			mapData = Common::String::format(
+-				"{\"generator\":%d,\"seed\":%d,\"size\":%d,\"tileset\":%d,\"energy\":%d,\"terrain\":%d,\"water\":%d,\"data\":\"%s\"}",
+-				_mapGenerator, _mapSeed, _mapSize, _mapTileset, _mapEnergy, _mapTerrain, _mapWater, _encodedMap.c_str());
+-		}
+-	}
+-
+-	bool enableSessionServer = true;
+-	bool enableLanBroadcast = true;
+-	if (ConfMan.hasKey("enable_session_server"))
+-		enableSessionServer = ConfMan.getBool("enable_session_server");
+-	if (ConfMan.hasKey("enable_lan_broadcast"))
+-		enableLanBroadcast = ConfMan.getBool("enable_lan_broadcast");
+-
+-	if (enableSessionServer) {
+-		if (!_forcedAddress && ConfMan.hasKey("session_server")) {
+-			_sessionServerAddress = getAddressFromString(ConfMan.get("session_server"));
+-			// Set port to default if not defined.
+-			if (!_sessionServerAddress.port)
+-				_sessionServerAddress.port = 9120;
+-		}
+-		if (_sessionHost->connectPeer(_sessionServerAddress.host, _sessionServerAddress.port)) {
+-			// FIXME: Get the IP address of the session server when a domain address is used.
+-
+-			// _sessionServerPeer = _sessionHost->getPeerIndexFromHost(_sessionServerAddress.host, _sessionServerAddress.port);
+-			_sessionServerPeer = 0;
+-			// Create session to the session server.
+-			Common::String req = Common::String::format(
+-				"{\"cmd\":\"host_session\",\"game\":\"%s\",\"version\":\"%s\",\"name\":\"%s\",\"maxplayers\":%d,\"network_version\":\"%s\",\"map_data\":%s}",
+-				_gameName.c_str(), _gameVersion.c_str(), name, _maxPlayers, NETWORK_VERSION, mapData.c_str());
+-			debugC(DEBUG_NETWORK, "NETWORK: Sending to session server: %s", req.c_str());
+-			_sessionHost->send(req.c_str(), _sessionServerPeer);
+-		} else {
+-			warning("Failed to connect to session server!  This game will not be listed on the Internet");
+-		}
+-	}
+-
+-	if (enableLanBroadcast) {
+-		_broadcastSocket = _enet->createSocket("0.0.0.0", 9130);
+-		if (!_broadcastSocket) {
+-			warning("NETWORK: Unable to create broadcast socket, your game will not be broadcast over LAN");
+ 		}
+ 	}
+ 
+@@ -404,66 +364,20 @@ int Net::ifSessionExist(int sessionId) {
+ }
+ 
+ int Net::doJoinSession(Session session) {
+-	if (!session.local && _sessionServerHost) {
+-		Common::String joinSession = Common::String::format(
+-			"{\"cmd\":\"join_session\",\"game\":\"%s\",\"version\":\"%s\",\"id\":%d}",
+-			_gameName.c_str(), _gameVersion.c_str(), session.id);
+-		_sessionServerHost->send(joinSession.c_str(), 0);
+-
+-		// Give the host time to hole punch us.
+-		g_system->delayMillis(500);
+-	}
+-
+-	// Disconnect the session server to free up and use the same port we've connected previously.
+-	if (_sessionServerHost) {
+-		_sessionServerHost->disconnectPeer(0);
+-		delete _sessionServerHost;
+-		_sessionServerHost = nullptr;
+-	}
+-
+-	if (_gameName == "moonbase" && session.mapGenerator > 0) {
+-		generateMoonbaseMap(session);
+-	}
+-
+-	bool success = connectToSession(session.host, session.port, session.getGeneratedMap);
+-	if (!success) {
+-		if (!session.local) {
+-			// Start up a relay session with the host.
+-
+-			// This will re-connect us to the session server.
+-			startQuerySessions();
+-			if (_sessionServerHost) {
+-				Common::String startRelay = Common::String::format(
+-					"{\"cmd\":\"start_relay\",\"game\":\"%s\",\"version\":\"%s\",\"session\":%d}",
+-					_gameName.c_str(), _gameVersion.c_str(), session.id);
+-				_sessionServerHost->send(startRelay.c_str(), 0);
+-
+-				uint tickCount = 0;
+-				while (_myUserId == -1) {
+-					serviceSessionServer();
+-					// Wait for five seconds for our user id before giving up
+-					tickCount += 5;
+-					g_system->delayMillis(5);
+-					if (tickCount >= 5000)
+-						break;
+-				}
++	if (!initProvider())
++		return 0;
++	if (_sessionHost)
++		endSession();
+ 
+-				if (_myUserId > -1)
+-					// If we have gotten our user id, that means that we are now relaying.
+-					return true;
+-			}
+-		}
+-		_vm->displayMessage("Unable to join game session with address \"%s:%d\"", session.host.c_str(), session.port);
++	if (!connectToSession(session.host, session.port, session.getGeneratedMap)) {
++		warning("NETWORK: Can't join the game at %s:%d", session.host.c_str(), session.port);
++		_vm->displayMessage("%s", pogue::sessions::CantJoin());
+ 		return false;
+ 	}
+ 
+ 	return true;
+ }
+ 
+-void Net::generateMoonbaseMap(Session session) {
+-	_vm->_moonbase->_map->generateMapWithInfo(session.encodedMap, session.mapGenerator, session.mapSeed, session.mapSize, session.mapTileset, session.mapEnergy, session.mapTerrain, session.mapWater);
+-}
+-
+ int Net::joinSession(int sessionIndex) {
+ 	debugC(DEBUG_NETWORK, "Net::joinSession(%d)", sessionIndex); // PN_JoinSession
+ 	if (_sessions.empty()) {
+@@ -471,7 +385,7 @@ int Net::joinSession(int sessionIndex) {
+ 		return 0;
+ 	}
+ 
+-	if (sessionIndex >= (int)_sessions.size()) {
++	if (sessionIndex < 0 || sessionIndex >= (int)_sessions.size()) {
+ 		warning("Net::joinSession(): session number too big: %d >= %d", sessionIndex, _sessions.size());
+ 		return 0;
+ 	}
+@@ -483,39 +397,22 @@ int Net::joinSession(int sessionIndex) {
+ int Net::endSession() {
+ 	debugC(DEBUG_NETWORK, "Net::endSession()"); // PN_EndSession
+ 
+-	if (_isHost && _hostDataQueue.size()) {
+-		_isShuttingDown = true;
++	if (_isHost && _sessionHost) {
+ 		// Send out any remaining data from the queue before shutting down.
++		_isShuttingDown = true;
+ 		while (_hostDataQueue.size()) {
+-			if (_hostDataQueue.size() != _peerIndexQueue.size())
+-				warning("NETWORK: Sizes of data and peer index queues does not match!  Expect some wonky stuff");
+-			Common::JSONValue *json = _hostDataQueue.pop();
+-			int peerIndex = _peerIndexQueue.pop();
+-			handleGameDataHost(json, peerIndex);
+-		_isShuttingDown = false;
++			Common::ScopedPtr<Common::JSONValue> json(_hostDataQueue.pop());
++			handleGameDataHost(json.get(), -1);
+ 		}
++		_isShuttingDown = false;
++		// The others are told, or they would wait for us until they give up
++		_sessionHost->disconnectAll();
+ 	}
++	while (_hostDataQueue.size())
++		delete _hostDataQueue.pop();
+ 
+-	if (_sessionHost && _sessionServerPeer > -1) {
+-		_sessionHost->disconnectPeer(_sessionServerPeer);
+-		_sessionServerPeer = -1;
+-	}
+-
+-	if (_sessionHost) {
+-		delete _sessionHost;
+-		_sessionHost = nullptr;
+-	}
+-	if (_sessionServerHost) {
+-		_sessionServerHost->disconnectPeer(0);
+-		delete _sessionServerHost;
+-		_sessionServerHost = nullptr;
+-	}
+-	if (_broadcastSocket) {
+-		delete _broadcastSocket;
+-		_broadcastSocket = nullptr;
+-	}
+-
+-	_hostPort = 0;
++	delete _sessionHost;
++	_sessionHost = nullptr;
+ 
+ 	_numUsers = 0;
+ 	_numBots = 0;
+@@ -524,18 +421,13 @@ int Net::endSession() {
+ 	_userIdToName.clear();
+ 	_userIdToPeerIndex.clear();
+ 
+-	_sessionId = -1;
+ 	_sessionName.clear();
+ 
+ 	_myUserId = -1;
+ 	_fromUserId = -1;
+ 
+ 	_isHost = false;
+-
+-	_hostDataQueue.clear();
+-	_peerIndexQueue.clear();
+-
+-	_isRelayingGame = false;
++	_joinable = false;
+ 
+ 	_mapGenerator = 0;
+ 	_mapSeed = 0;
+@@ -546,28 +438,28 @@ int Net::endSession() {
+ 	_mapWater = 0;
+ 	_encodedMap = "";
+ 
++	describeSession();
++	pogue::link::SetLinked(false);
++
+ 	return 1;
+ }
+ 
+ void Net::disableSessionJoining() {
+ 	debugC(DEBUG_NETWORK, "Net::disableSessionJoining()"); // PN_DisableSessionPlayerJoin
+-	if (_sessionHost && _sessionServerPeer > -1 && !_isRelayingGame) {
+-		_sessionHost->disconnectPeer(_sessionServerPeer);
+-		_sessionServerPeer = -1;
+-	}
+-	if (_broadcastSocket) {
+-		delete _broadcastSocket;
+-		_broadcastSocket = nullptr;
+-	}
++	_joinable = false;
++	describeSession();
+ }
+ 
+ void Net::enableSessionJoining() {
+-	warning("STUB: Net::enableSessionJoining()"); // PN_EnableSessionPlayerJoin
++	debugC(DEBUG_NETWORK, "Net::enableSessionJoining()"); // PN_EnableSessionPlayerJoin
++	_joinable = true;
++	describeSession();
+ }
+ 
+ void Net::setBotsCount(int botsCount) {
+ 	debugC(DEBUG_NETWORK, "Net::setBotsCount(%d)", botsCount); // PN_SetAIPlayerCountKludge
+ 	_numBots = botsCount;
++	describeSession();
+ }
+ 
+ int32 Net::setProviderByName(int32 parameter1, int32 parameter2) {
+@@ -597,6 +489,8 @@ void Net::setFakeLatency(int time) {
+ bool Net::destroyPlayer(int32 userId) {
+ 	// bool PNETWIN_destroyplayer(DPID idPlayer)
+ 	debugC(DEBUG_NETWORK, "Net::destroyPlayer(%d)", userId);
++	if (!_sessionHost)
++		return false;
+ 	if (_isHost) {
+ 		if (userId == 1)
+ 			return true;
+@@ -604,16 +498,11 @@ bool Net::destroyPlayer(int32 userId) {
+ 			_userIdToName.erase(userId);
+ 			_numUsers--;
+ 
+-			if (_userIdToAddress.contains(userId)) {
+-				Common::String address = _userIdToAddress[userId];
+-				_addressToUserId.erase(address);
+-				_userIdToAddress.erase(userId);
+-			}
+-
+-			if (_userIdToPeerIndex.contains(userId) && _userIdToPeerIndex[userId] != _sessionServerPeer) {
++			if (_userIdToPeerIndex.contains(userId)) {
+ 				_sessionHost->disconnectPeer(_userIdToPeerIndex[userId]);
+ 				_userIdToPeerIndex.erase(userId);
+ 			}
++			describeSession();
+ 			return true;
+ 		}
+ 		warning("NETWORK: destoryPlayer(%d): User does not exist!", userId);
+@@ -627,72 +516,47 @@ bool Net::destroyPlayer(int32 userId) {
+ 	return true;
+ }
+ 
+-int32 Net::startQuerySessions(bool connectToSessionServer) {
++int32 Net::startQuerySessions() {
+ 	debugC(DEBUG_NETWORK, "Net::startQuerySessions()");
++	return pogue::sessions::StartSearch(_gameName.c_str(), (_gameVersion + "/" NETWORK_VERSION).c_str()) ? 1 : 0;
++}
+ 
+-	if (!_enet) {
+-		warning("NETWORKING: ENet not initialized yet");
+-		return 0;
+-	}
+-
+-	bool enableSessionServer = true;
+-	bool enableLanBroadcast = true;
+-	if (ConfMan.hasKey("enable_session_server"))
+-		enableSessionServer = ConfMan.getBool("enable_session_server");
+-	if (ConfMan.hasKey("enable_lan_broadcast"))
+-		enableLanBroadcast = ConfMan.getBool("enable_lan_broadcast");
+-
+-	if (connectToSessionServer && enableSessionServer) {
+-		if (!_sessionServerHost) {
+-			if (!_forcedAddress && ConfMan.hasKey("session_server")) {
+-				_sessionServerAddress = getAddressFromString(ConfMan.get("session_server"));
+-				// Set port to default if not defined.
+-				if (!_sessionServerAddress.port)
+-					_sessionServerAddress.port = 9120;
+-			}
+-			_sessionServerHost = _enet->connectToHost(_sessionServerAddress.host, _sessionServerAddress.port);
+-			if (!_sessionServerHost)
+-				warning("Failed to connect to session server!  You'll won't be able to join internet sessions");
++void Net::serviceSearch() {
++	pogue::sessions::Session found;
++	while (pogue::sessions::Next(&found)) {
++		if (found.players >= _maxPlayers)
++			continue;
++		Session *session = nullptr;
++		for (auto &i : _sessions) {
++			if (i.id == (int)found.id)
++				session = &i;
+ 		}
++		if (!session) {
++			_sessions.push_back(Session());
++			session = &_sessions.back();
++		}
++		session->id = found.id;
++		session->host = found.host;
++		session->port = found.port;
++		session->name = found.name;
++		session->players = found.players;
++		session->getGeneratedMap = found.map;
++		session->timestamp = g_system->getMillis();
+ 	}
+-
+-	if (enableLanBroadcast && !_broadcastSocket) {
+-		_broadcastSocket = _enet->createSocket("0.0.0.0", 0);
+-	}
+-	return 1;
+ }
+ 
+ int32 Net::updateQuerySessions() {
+ 	debugC(DEBUG_NETWORK, "Net::updateQuerySessions(): begin"); // UpdateQuerySessions
+ 
+-	if (_sessionServerHost) {
+-		// Get internet-based sessions from the session server.
+-		Common::String getSessions = Common::String::format(
+-			"{\"cmd\":\"get_sessions\",\"game\":\"%s\",\"version\":\"%s\",\"network_version\":\"%s\"}",
+-			_gameName.c_str(), _gameVersion.c_str(), NETWORK_VERSION);
+-		_sessionServerHost->send(getSessions.c_str(), 0);
+-
+-		_gotSessions = false;
+-		uint32 tickCount = g_system->getMillis() + 1000;
+-		while (g_system->getMillis() < tickCount) {
+-			serviceSessionServer();
+-			if (_gotSessions)
+-				break;
+-		}
+-	}
+-	if (_broadcastSocket) {
+-		// Send a session query to the broadcast address.
+-		_broadcastSocket->send("255.255.255.255", 9130, "{\"cmd\": \"get_session\"}");
+-
+-		uint32 tickCount = g_system->getMillis() + 500;
+-		while (g_system->getMillis() < tickCount) {
+-			serviceBroadcast();
+-		}
++	uint32 start = g_system->getMillis();
++	while (pogue::sessions::Searching() && g_system->getMillis() - start < 500) {
++		serviceSearch();
++		g_system->delayMillis(5);
+ 	}
+ 
+ 	for (Common::Array<Session>::iterator i = _sessions.begin(); i != _sessions.end();) {
+-		if (g_system->getMillis() - i->timestamp > 5000) {
+-			// It has been 5 seconds since we have last seen this session, remove it.
++		// (this may be called every five seconds only)
++		if (g_system->getMillis() - i->timestamp > 7000) {
+ 			i = _sessions.erase(i);
+ 		} else {
+ 			i++;
+@@ -705,20 +569,8 @@ int32 Net::updateQuerySessions() {
+ 
+ void Net::stopQuerySessions() {
+ 	debugC(DEBUG_NETWORK, "Net::stopQuerySessions()"); // StopQuerySessions
+-
+-	if (_sessionServerHost && !_isRelayingGame) {
+-		_sessionServerHost->disconnectPeer(0);
+-		delete _sessionServerHost;
+-		_sessionServerHost = nullptr;
+-	}
+-
+-	if (_broadcastSocket) {
+-		delete _broadcastSocket;
+-		_broadcastSocket = nullptr;
+-	}
+-
++	pogue::sessions::StopSearch();
+ 	_sessions.clear();
+-	// No op
+ }
+ 
+ int Net::querySessions() {
+@@ -788,14 +640,10 @@ bool Net::initUser() {
+ void Net::remoteStartScript(int typeOfSend, int sendTypeParam, int priority, int argsCount, int32 *args) {
+ 	Common::String res = "\"params\": [";
+ 
+-	if (argsCount > 2)
+-		for (int i = 0; i < argsCount - 1; i++)
+-			res += Common::String::format("%d,", args[i]);
+-
+-	if (argsCount > 1)
+-		res += Common::String::format("%d]", args[argsCount - 1]);
+-	else
+-		res += "]";
++	// (a script takes no more)
++	for (int i = 0; i < argsCount && i < NUM_SCRIPT_LOCAL; i++)
++		res += Common::String::format(i ? ",%d" : "%d", args[i]);
++	res += "]";
+ 
+ 	debugC(DEBUG_NETWORK, "Net::remoteStartScript(%d, %d, %d, %d, ...)", typeOfSend, sendTypeParam, priority, argsCount); // PN_RemoteStartScriptCommand
+ 
+@@ -825,10 +673,12 @@ int Net::remoteSendData(int typeOfSend, int sendTypeParam, int type, Common::Str
+ 		reliable == true ? "true" : "false", data.c_str());
+ 
+ 	debugC(DEBUG_NETWORK, "NETWORK: Sending data: %s", res.c_str());
+-	Common::JSONValue *str = Common::JSON::parse(res);
+ 	if (_isHost) {
+-		_hostDataQueue.push(str);
+-		_peerIndexQueue.push(sendTypeParam - 1);
++		Common::ScopedPtr<Common::JSONValue> message(Common::JSON::parse(res));
++		if (message && message->isObject() && isGameData(message->asObject()))
++			_hostDataQueue.push(message.release());
++		else
++			warning("NETWORK: The game's own message can't be sent: %s", res.c_str());
+ 	} else {
+ 		_sessionHost->send(res.c_str(), 0, 0, reliable);
+ 	}
+@@ -919,7 +769,7 @@ void Net::getSessionName(int sessionNumber, char *buffer, int length) {
+ 		return;
+ 	}
+ 
+-	if (sessionNumber >= (int)_sessions.size()) {
++	if (sessionNumber < 0 || sessionNumber >= (int)_sessions.size()) {
+ 		*buffer = '\0';
+ 		warning("Net::getSessionName(): session number too big: %d >= %d", sessionNumber, (int)_sessions.size());
+ 		return;
+@@ -936,7 +786,7 @@ int Net::getSessionPlayerCount(int sessionNumber) {
+ 		return 0;
+ 	}
+ 
+-	if (sessionNumber >= (int)_sessions.size()) {
++	if (sessionNumber < 0 || sessionNumber >= (int)_sessions.size()) {
+ 		warning("Net::getSessionPlayerCount(): session number too big: %d >= %d", sessionNumber, (int)_sessions.size());
+ 		return 0;
+ 	}
+@@ -953,411 +803,54 @@ void Net::getProviderName(int providerIndex, char *buffer, int length) {
+ 	warning("STUB: Net::getProviderName(%d, \"%s\", %d)", providerIndex, buffer, length); // PN_GetProviderName
+ }
+ 
+-void Net::serviceSessionServer() {
+-	if (!_sessionServerHost)
+-		return;
+-
+-	uint8 type = _sessionServerHost->service();
+-	switch (type) {
+-	case ENET_EVENT_TYPE_NONE:
+-		break;
+-	case ENET_EVENT_TYPE_DISCONNECT:
+-		warning("NETWORK: Lost connection to session server");
+-		delete _sessionServerHost;
+-		_sessionServerHost = nullptr;
+-		break;
+-	case ENET_EVENT_TYPE_RECEIVE:
+-		handleSessionServerData(_sessionServerHost->getPacketData());
+-		break;
+-	}
+-}
+-
+-void Net::handleSessionServerData(Common::String data) {
+-	debugC(DEBUG_NETWORK, "NETWORK: Received data from session server.  Data: %s", data.c_str());
++void Net::lostHost() {
++	// Since we've lost connect to our host, it's safe to shut everything down.
++	endSession();
+ 
+-	Common::JSONValue *json = Common::JSON::parse(data);
+-	if (!json) {
+-		warning("NETWORK: Received non-JSON string from session server, \"%s\", ignoring", data.c_str());
+-		return;
+-	}
+-	if (!json->isObject()){
+-		warning("NETWORK: Received non-JSON object from session server: \"%s\"", data.c_str());
+-		return;
+-	}
+-
+-	Common::JSONObject root = json->asObject();
+-	if (root.contains("cmd") && root["cmd"]->isString()) {
+-		Common::String command = root["cmd"]->asString();
+-		if (_isHost && command == "host_session_resp") {
+-			if (root.contains("id")) {
+-				_sessionId = root["id"]->asIntegerNumber();
+-				debugC(DEBUG_NETWORK, "NETWORK: Our session id from session server: %d", _sessionId);
+-			}
+-		} else if (!_isHost && command == "get_sessions_resp") {
+-			if (root.contains("address") && root.contains("sessions")) {
+-				_hostPort = getAddressFromString(root["address"]->asString()).port;
+-				Common::JSONArray sessions = root["sessions"]->asArray();
+-				for (uint i = 0; i != sessions.size(); i++) {
+-					Common::JSONObject sessionData = sessions[i]->asObject();
+-					Address sessionAddress = getAddressFromString(sessionData["address"]->asString());
+-
+-					// Check if we already know about this session:
+-					bool makeNewSession = true;
+-					for (auto &j : _sessions) {
+-						if (j.id == sessionData["id"]->asIntegerNumber()) {
+-							// Yes we do, Update the timestamp and player count.
+-							makeNewSession = false;
+-							if (!j.local) {
+-								// Only update if it's not a local session
+-								j.timestamp = g_system->getMillis();
+-								j.players = sessionData["players"]->asIntegerNumber();
+-							}
+-							break;
+-						}
+-					}
+-
+-					if (!makeNewSession)
+-						continue;
+-
+-					Session session;
+-					session.id = sessionData["id"]->asIntegerNumber();
+-					session.name = sessionData["name"]->asString();
+-					session.players = sessionData["players"]->asIntegerNumber();
+-					session.host = sessionAddress.host;
+-					session.port = sessionAddress.port;
+-					session.timestamp = g_system->getMillis();
+-
+-					if (_gameName == "moonbase" && sessionData.contains("map_data")) {
+-						Common::JSONObject mapData = sessionData["map_data"]->asObject();
+-						if (mapData.contains("generator") && mapData.contains("seed") &&
+-							mapData.contains("size") && mapData.contains("tileset") &&
+-							mapData.contains("energy") && mapData.contains("terrain") &&
+-							mapData.contains("water") && mapData.contains("data")) {
+-							session.mapGenerator = mapData["generator"]->asIntegerNumber();
+-							session.mapSeed = mapData["seed"]->asIntegerNumber();
+-							session.mapSize = mapData["size"]->asIntegerNumber();
+-							session.mapTileset = mapData["tileset"]->asIntegerNumber();
+-							session.mapEnergy = mapData["energy"]->asIntegerNumber();
+-							session.mapTerrain = mapData["terrain"]->asIntegerNumber();
+-							session.mapWater = mapData["water"]->asIntegerNumber();
+-							session.encodedMap = mapData["data"]->asString();
+-						}
+-					}
+-					_sessions.push_back(session);
+-				}
+-				_gotSessions = true;
+-			}
+-		} else if (_isHost && command == "joining_session") {
+-			// Someone is gonna attempt to join our session.  Get their address and hole-punch:
+-			if (_sessionHost && root.contains("address")) {
+-				Address address = getAddressFromString(root["address"]->asString());
+-				// By sending an UDP packet, the router will open a hole for the
+-				// destinated address, allowing someone with the same address to
+-				// communicate with us.  This does not work with every router though...
+-				//
+-				// More information: https://en.wikipedia.org/wiki/UDP_hole_punching
+-				debugC(DEBUG_NETWORK, "NETWORK: Hole punching %s:%d", address.host.c_str(), address.port);
+-				_sessionHost->sendRawData(address.host, address.port, "");
+-			}
+-		} else if (_isHost && command == "add_user_for_relay") {
+-			// For cases that peer-to-peer communication is not possible, the session server
+-			// will act as a relay to the host.
+-			if (root.contains("address")) {
+-				// To be sent back for context.
+-				Common::String address = root["address"]->asString();
+-
+-				if (addUser(const_cast<char *>(address.c_str()), const_cast<char *>(address.c_str()))) {
+-					_userIdToAddress[_userIdCounter] = getStringFromAddress(_sessionServerAddress);
+-					_addressToUserId[getStringFromAddress(_sessionServerAddress)] = _userIdCounter;
+-					_userIdToPeerIndex[_userIdCounter] = _sessionServerPeer;
+-
+-					_isRelayingGame = true;
+-
+-					Common::String resp = Common::String::format(
+-						"{\"cmd\":\"add_user_resp\",\"game\":\"%s\",\"version\":\"%s\",\"address\":\"%s\",\"id\":%d}",
+-						_gameName.c_str(), _gameVersion.c_str(), address.c_str(), _userIdCounter);
+-					_sessionHost->send(resp.c_str(), _sessionServerPeer);
+-				}
+-			}
+-		} else if (!_isHost && command == "add_user_resp") {
+-			if (root.contains("id") && _myUserId == -1) {
+-				_myUserId = root["id"]->asIntegerNumber();
+-
+-				// We are now relaying data to the session server,
+-				// set the sessionServerHost as the sessionHost.
+-				_isRelayingGame = true;
+-				_sessionHost = _sessionServerHost;
+-				_sessionServerHost = nullptr;
+-			}
+-		} else if (_isHost && command == "remove_user") {
+-			// Relay user wants their removal (if they haven't been removed already).
+-			if (root.contains("id")) {
+-				int userId = root["id"]->asIntegerNumber();
+-				if (_userIdToName.contains(userId)) {
+-					if (_userIdToPeerIndex[userId] == _sessionServerPeer) {
+-						debugC(DEBUG_NETWORK, "Removing relay user %d", userId);
+-						destroyPlayer(userId);
+-					} else {
+-						warning("NETWORK: Attempt to remove non-relay user: %d", userId);
+-					}
+-				}
+-			}
+-		} else if (command == "game") {
+-			// Received relayed data.
+-			if (_isHost)
+-				handleGameDataHost(json, _sessionServerPeer);
+-			else
+-				handleGameData(json, _sessionServerPeer);
+-		}
++	if (_gameName == "moonbase" && _vm->_currentRoom == 2) {
++		// TODO: Host migration
++		_vm->displayMessage("%s", pogue::sessions::LostHost());
++		_vm->VAR(253) = 26; // gGameMode = GAME-OVER
++		_vm->runScript(2104, 1, 0, 0); // leave-game
+ 	}
+ }
+ 
+-bool Net::serviceBroadcast() {
+-	if (!_broadcastSocket)
+-		return false;
+-
+-	if (!_broadcastSocket->receive())
+-		return false;
+-
+-	handleBroadcastData(_broadcastSocket->getData(), _broadcastSocket->getHost(), _broadcastSocket->getPort());
+-	return true;
+-}
+-
+-void Net::handleBroadcastData(Common::String data, Common::String host, int port) {
+-	debugC(DEBUG_NETWORK, "NETWORK: Received data from broadcast socket.  Source: %s:%d  Data: %s", host.c_str(), port, data.c_str());
+-
+-	Common::JSONValue *json = Common::JSON::parse(data);
+-	if (!json) {
+-		// Just about anything could come from the broadcast address, so do not warn.
+-		debugC(DEBUG_NETWORK, "NETWORK: Not a JSON string, ignoring.");
+-		return;
+-	}
+-	if (!json->isObject()){
+-		warning("NETWORK: Received non JSON object from broadcast socket: \"%s\"", data.c_str());
++void Net::remoteReceiveData() {
++	if (!_sessionHost)
+ 		return;
++	uint8 messageType = _sessionHost->service();
++	int peerIndex = _sessionHost->getPeerIndex();
++	int userId = -1;
++	for (auto &i : _userIdToPeerIndex) {
++		if (i._value == peerIndex && peerIndex > -1)
++			userId = i._key;
+ 	}
+ 
+-	Common::JSONObject root = json->asObject();
+-	if (root.contains("cmd") && root["cmd"]->isString()) {
+-		Common::String command = root["cmd"]->asString();
+-
+-		if (command == "get_session") {
+-			// Session query.
+-			if (_sessionHost) {
+-				Common::String resp = Common::String::format(
+-					"{\"cmd\":\"session_resp\",\"game\":\"%s\",\"version\":\"%s\",\"id\":%d,\"name\":\"%s\",\"players\":%d,\"generated_map\":%s}",
+-					_gameName.c_str(), _gameVersion.c_str(), _sessionId, _sessionName.c_str(), getTotalPlayers(), _mapGenerator > 0 ? "true" : "false");
+-
+-				// Send this through the session host instead of the broadcast socket
+-				// because that will send the correct port to connect to.
+-				// They'll still receive it though, that's the power of connection-less sockets.
+-				_sessionHost->sendRawData(host, port, resp.c_str());
+-			}
+-		} else if (command == "session_resp") {
+-			if (!_sessionHost && root.contains("game") && root.contains("version") && root.contains("id") && root.contains("name") && root.contains("players")) {
+-				Common::String game = root["game"]->asString();
+-				Common::String version = root["version"]->asString();
+-				int sessionId = root["id"]->asIntegerNumber();
+-				Common::String name = root["name"]->asString();
+-				int players = root["players"]->asIntegerNumber();
+-
+-				if (game != _gameName || version != _gameVersion)
+-					// Game/Version mismatch.
+-					return;
+-
+-				if (players < 1 || players > _maxPlayers)
+-					// This session is either full or not finished initalizing (adding the host player itself)
+-					return;
+-
+-				// Check if the session of the game ID (from the internet session server) exists.
+-				// if so, update it as a local session and swap the internet-based address to local.
+-				for (auto &i : _sessions) {
+-					if (i.id == sessionId && !i.local) {
+-						i.local = true;
+-						i.host = host;
+-						i.port = port;
+-						i.timestamp = g_system->getMillis();
+-						i.players = players;
+-						return;
+-					}
+-				}
+-				// Check if we already know about this session:
+-				for (auto &i : _sessions) {
+-					if (i.host == host && i.port == port) {
+-						// Yes we do, Update the timestamp and player count.
+-						i.timestamp = g_system->getMillis();
+-						i.players = players;
+-						return;
+-					}
+-				}
+-				// If we're here, assume that we had no clue about this session, store it.
+-				Session session;
+-				session.local = true;
+-				session.host = host;
+-				session.port = port;
+-				session.name = name;
+-				session.players = players;
+-				session.timestamp = g_system->getMillis();
+-
+-				if (_gameName == "moonbase" && root.contains("generated_map")) {
+-					session.getGeneratedMap = root["generated_map"]->asBool();
+-				}
+-
+-				_sessions.push_back(session);
+-			}
+-		}
+-	}
+-}
+-
+-void Net::remoteReceiveData() {
+-	uint8 messageType = _sessionHost->service();
+ 	switch (messageType) {
+ 	case ENET_EVENT_TYPE_NONE:
+ 		break;
+ 	case ENET_EVENT_TYPE_CONNECT:
+-		{
+-			debugC(DEBUG_NETWORK, "NETWORK: New connection from %s:%d", _sessionHost->getHost().c_str(), _sessionHost->getPort());
+-			break;
+-		}
++		debugC(DEBUG_NETWORK, "NETWORK: New connection from %s:%d", _sessionHost->getHost().c_str(), _sessionHost->getPort());
++		break;
+ 	case ENET_EVENT_TYPE_DISCONNECT:
+-		{
+-			Common::String address = Common::String::format("%s:%d", _sessionHost->getHost().c_str(), _sessionHost->getPort());
+-
+-			int userId = -1;
+-			if (_addressToUserId.contains(address))
+-				userId = _addressToUserId[address];
+-			if (userId > -1) {
+-				debugC(DEBUG_NETWORK, "NETWORK: User %s (%d) has disconnected.", _userIdToName[userId].c_str(), userId);
+-				if (_isHost)
+-					destroyPlayer(userId);
+-			}
+-			else
+-				debugC(DEBUG_NETWORK, "NETWORK: Connection from %s has disconnected.", address.c_str());
+-
+-			if (!_isHost) {
+-				// Since we've lost connect to our host, it's safe
+-				// to shut everything down.
+-				closeProvider();
+-			}
+-
+-			if (_gameName == "moonbase") {
+-				// TODO: Host migration
+-				if (!_isHost && _vm->_currentRoom == 2) {
+-					_vm->displayMessage("You have been disconnected from the game host.\nNormally, host migration would take place, but ScummVM doesn't do that yet, so this game session will now end.");
+-					_vm->VAR(253) = 26; // gGameMode = GAME-OVER
+-					_vm->runScript(2104, 1, 0, 0); // leave-game
+-				}
+-			}
+-			break;
+-		}
++		debugC(DEBUG_NETWORK, "NETWORK: %s:%d (user %d) has disconnected.", _sessionHost->getHost().c_str(), _sessionHost->getPort(), userId);
++		if (!_isHost)
++			lostHost();
++		else if (userId > -1)
++			destroyPlayer(userId);
++		break;
+ 	case ENET_EVENT_TYPE_RECEIVE:
+ 		{
+-			Common::String host = _sessionHost->getHost();
+-			int port = _sessionHost->getPort();
+-			debugC(DEBUG_NETWORK, "NETWORK: Got data from %s:%d", host.c_str(), port);
+-
+-			int peerIndex = _sessionHost->getPeerIndexFromHost(host, port);
+-			if (peerIndex == -1) {
+-				warning("NETWORK: Unable to get peer index for host %s:%d", host.c_str(), port);
+-				_sessionHost->destroyPacket();
+-				break;
+-			}
+-
+ 			Common::String data = _sessionHost->getPacketData();
++			_sessionHost->destroyPacket();
+ 			debugC(DEBUG_NETWORK, "%s", data.c_str());
+ 
+-			if (peerIndex == _sessionServerPeer) {
+-				handleSessionServerData(data);
++			Common::ScopedPtr<Common::JSONValue> json(Common::JSON::parse(data));
++			if (!json || !json->isObject()) {
++				warning("NETWORK: Ignoring a message from peer %d that isn't an object", peerIndex);
+ 				break;
+ 			}
+-
+-			Common::JSONValue *json = Common::JSON::parse(data);
+-			if (!json) {
+-				// Just about anything could come from the broadcast address, so do not warn.
+-				warning("NETWORK: Received non-JSON string.  Got: \"%s\"", data.c_str());
+-				_sessionHost->destroyPacket();
+-				break;
+-			}
+-			if (!json->isObject()){
+-				warning("NETWORK: Received non JSON object from broadcast socket: \"%s\"", data.c_str());
+-				_sessionHost->destroyPacket();
+-				break;
+-			}
+-
+-			Common::JSONObject root = json->asObject();
+-			if (root.contains("cmd") && root["cmd"]->isString()) {
+-				Common::String command = root["cmd"]->asString();
+-
+-				if (_isHost && command == "add_user") {
+-					if (root.contains("name")) {
+-						Common::String name = root["name"]->asString();
+-						if (getTotalPlayers() > 4) {
+-							// We are full.
+-							break;
+-						}
+-						_userIdToName[++_userIdCounter] = name;
+-						_numUsers++;
+-						if (_sessionId && _sessionServerPeer > -1) {
+-							// Update player count to session server
+-							Common::String updatePlayers = Common::String::format(
+-								"{\"cmd\":\"update_players\",\"game\":\"%s\",\"version\":\"%s\",\"players\":%d}",
+-								_gameName.c_str(), _gameVersion.c_str(), getTotalPlayers());
+-							_sessionHost->send(updatePlayers.c_str(), _sessionServerPeer);
+-						}
+-
+-						Common::String address = Common::String::format("%s:%d", host.c_str(), port);
+-						_userIdToAddress[_userIdCounter] = address;
+-						_addressToUserId[address] = _userIdCounter;
+-						_userIdToPeerIndex[_userIdCounter] = peerIndex;
+-
+-						Common::String resp = Common::String::format(
+-							"{\"cmd\":\"add_user_resp\",\"id\":%d}", _userIdCounter);
+-						_sessionHost->send(resp.c_str(), peerIndex);
+-					}
+-				} else if (!_isHost && command == "add_user_resp") {
+-					if (root.contains("id") && _myUserId == -1) {
+-						_myUserId = root["id"]->asIntegerNumber();
+-					}
+-				} else if (_isHost && command == "remove_user") {
+-					Common::String address = Common::String::format("%s:%d", host.c_str(), port);
+-					int userId = -1;
+-					userId = _addressToUserId[address];
+-					if (userId == -1) {
+-						warning("Got remove_user but we don't know the user for address: %s", address.c_str());
+-						break;
+-					}
+-					destroyPlayer(userId);
+-				} else if (command == "game") {
+-					if (_isHost)
+-						handleGameDataHost(json, peerIndex);
+-					else
+-						handleGameData(json, peerIndex);
+-				} else if (_isHost && command == "query_map" && _gameName == "moonbase" && _mapGenerator > 0) {
+-					// LAN connection wants generated map data
+-					Common::String resp = Common::String::format(
+-						"{\"cmd\":\"map_data\",\"generator\":%d,\"seed\":%d,\"size\":%d,\"tileset\":%d,\"energy\":%d,\"terrain\":%d,\"water\":%d,\"data\":\"%s\"}",
+-						_mapGenerator, _mapSeed, _mapSize, _mapTileset, _mapEnergy, _mapTerrain, _mapWater, _encodedMap.c_str());
+-					_sessionHost->send(resp.c_str(), peerIndex);
+-				} else if (!_isHost && command == "map_data" && _gameName == "moonbase") {
+-					if (root.contains("generator") && root.contains("seed") &&
+-						root.contains("size") && root.contains("tileset") &&
+-						root.contains("energy") && root.contains("terrain") &&
+-						root.contains("water") && root.contains("data")) {
+-						uint8 mapGenerator = root["generator"]->asIntegerNumber();
+-						int mapSeed = root["seed"]->asIntegerNumber();
+-						int mapSize = root["size"]->asIntegerNumber();
+-						int mapTileset = root["tileset"]->asIntegerNumber();
+-						int mapEnergy = root["energy"]->asIntegerNumber();
+-						int mapTerrain = root["terrain"]->asIntegerNumber();
+-						int mapWater = root["water"]->asIntegerNumber();
+-						Common::String encodedMap = root["data"]->asString();
+-
+-						_vm->_moonbase->_map->generateMapWithInfo(encodedMap, mapGenerator, mapSeed, mapSize, mapTileset, mapEnergy, mapTerrain, mapWater);
+-					}
+-				}
+-			}
+-			if (_sessionHost)
+-				_sessionHost->destroyPacket();
++			handleMessage(json.get(), peerIndex, userId);
+ 		}
+ 		break;
+ 	default:
+@@ -1365,98 +858,114 @@ void Net::remoteReceiveData() {
+ 	}
+ }
+ 
++void Net::handleMessage(Common::JSONValue *json, int peerIndex, int userId) {
++	const Common::JSONObject &root = json->asObject();
++	Common::String command;
++	if (!getText(root, "cmd", command))
++		return;
++
++	if (command == "game") {
++		if (!isGameData(root)) {
++			warning("NETWORK: Ignoring a message of the game from peer %d that isn't in order", peerIndex);
++			return;
++		}
++		if (!_isHost) {
++			if (_myUserId != -1)
++				handleGameData(json);
++		} else if (userId > -1 && root["from"]->asIntegerNumber() == userId) {
++			// (only who has joined can send any, and only in their own name)
++			handleGameDataHost(json, peerIndex);
++		}
++	} else if (_isHost && command == "add_user") {
++		Common::String name;
++		if (userId > -1 || !getText(root, "name", name))
++			return;
++		if (!_joinable || getTotalPlayers() >= _maxPlayers) {
++			// We are full.
++			_sessionHost->disconnectPeer(peerIndex);
++			return;
++		}
++		_userIdToName[++_userIdCounter] = name;
++		_numUsers++;
++		_userIdToPeerIndex[_userIdCounter] = peerIndex;
++		describeSession();
++
++		Common::String resp = Common::String::format("{\"cmd\":\"add_user_resp\",\"id\":%d}", _userIdCounter);
++		_sessionHost->send(resp.c_str(), peerIndex);
++	} else if (!_isHost && command == "add_user_resp") {
++		int id;
++		if (_myUserId == -1 && getNumber(root, "id", id) && id > 1)
++			_myUserId = id;
++	} else if (_isHost && command == "remove_user") {
++		if (userId > -1)
++			destroyPlayer(userId);
++	} else if (_isHost && command == "query_map" && _gameName == "moonbase" && _mapGenerator > 0) {
++		Common::String resp = Common::String::format(
++			"{\"cmd\":\"map_data\",\"generator\":%d,\"seed\":%d,\"size\":%d,\"tileset\":%d,\"energy\":%d,\"terrain\":%d,\"water\":%d,\"data\":\"",
++			_mapGenerator, _mapSeed, _mapSize, _mapTileset, _mapEnergy, _mapTerrain, _mapWater);
++		resp += _encodedMap;
++		resp += "\"}";
++		_sessionHost->send(resp.c_str(), peerIndex);
++	} else if (!_isHost && command == "map_data" && _gameName == "moonbase" && _myUserId == -1) {
++		// (only before joining: afterwards the game is reading the map)
++		int generator, seed, size, tileset, energy, terrain, water;
++		Common::String encodedMap;
++		if (getNumber(root, "generator", generator) && generator > 0 && generator < 256 && getNumber(root, "seed", seed) &&
++			getNumber(root, "size", size) && getNumber(root, "tileset", tileset) && getNumber(root, "energy", energy) &&
++			getNumber(root, "terrain", terrain) && getNumber(root, "water", water) && getText(root, "data", encodedMap))
++			_vm->_moonbase->_map->generateMapWithInfo(encodedMap, generator, seed, size, tileset, energy, terrain, water);
++	}
++}
++
+ void Net::doNetworkOnceAFrame(int msecs) {
++	serviceSearch();
++
+ 	if (!_enet || !_sessionHost)
+ 		return;
+ 
+ 	remoteReceiveData();
+ 
+-	if (_sessionServerHost)
+-		serviceSessionServer();
+-
+-	if (_broadcastSocket)
+-		serviceBroadcast();
+-
+ 	if (_isHost && _hostDataQueue.size()) {
+-		if (_hostDataQueue.size() != _peerIndexQueue.size())
+-			warning("NETWORK: Sizes of data and peer index queues does not match!  Expect some wonky stuff");
+-		Common::JSONValue *json = _hostDataQueue.pop();
+-		int peerIndex = _peerIndexQueue.pop();
+-		handleGameDataHost(json, peerIndex);
++		Common::ScopedPtr<Common::JSONValue> json(_hostDataQueue.pop());
++		handleGameDataHost(json.get(), -1);
+ 	}
+ }
+ 
+-void Net::handleGameData(Common::JSONValue *json, int peerIndex) {
++// (isGameData has been through what is read here)
++void Net::handleGameData(Common::JSONValue *json) {
+ 	if (!_enet || !_sessionHost)
+ 		return;
+ 	_fromUserId = json->child("from")->asIntegerNumber();
+-	uint type = json->child("type")->asIntegerNumber();
++	const uint type = json->child("type")->asIntegerNumber();
+ 
+-	uint32 *params;
++	// What a script gets, with zeros after it
++	int params[NUM_SCRIPT_LOCAL] = {};
+ 
+ 	switch (type) {
+ 	case PACKETTYPE_REMOTESTARTSCRIPT:
+ 		{
+-			Common::JSONArray paramsArray = json->child("data")->child("params")->asArray();
+-
+-			if (_gameName == "moonbase") {
+-				// Detect if the host has disconnected.
+-				if (paramsArray[0]->asIntegerNumber() == 145 && _fromUserId == 1) {
+-					if (!_isHost && _vm->_currentRoom == 2) {
+-						// TODO: Host migration
+-						_vm->displayMessage("You have been disconnected from the game host.\nNormally, host migration would take place, but ScummVM doesn't do that yet, so this game session will now end.");
+-						_vm->VAR(253) = 26; // GAME-OVER
+-						_vm->runScript(2104, 1, 0, 0); // leave-game
+-						return;
+-					}
+-				}
+-			}
++			const Common::JSONArray &paramsArray = json->child("data")->child("params")->asArray();
+ 
+-			int datalen = paramsArray.size();
+-			params = (uint32 *)_tmpbuffer;
+-
+-			for (int i = 0; i < datalen; i++) {
+-				*params = paramsArray[i]->asIntegerNumber();
+-				params++;
++			if (_gameName == "moonbase" && !_isHost && _fromUserId == 1 && _vm->_currentRoom == 2 &&
++				paramsArray[0]->asIntegerNumber() == 145) {
++				// The host has left the game
++				lostHost();
++				return;
+ 			}
+ 
+-			if (!_vm->VAR(_vm->VAR_REMOTE_START_SCRIPT)) {
++			for (uint i = 0; i < paramsArray.size(); i++)
++				params[i] = (int)(uint32)paramsArray[i]->asIntegerNumber();
++
++			if (_vm->VAR_REMOTE_START_SCRIPT == 0xFF || !_vm->VAR(_vm->VAR_REMOTE_START_SCRIPT)) {
+ 				warning("NETWORK: VAR_REMOTE_START_SCRIPT not defined!");
+ 				return;
+ 			}
+ 
+-			_vm->runScript(_vm->VAR(_vm->VAR_REMOTE_START_SCRIPT), 1, 0, (int *)_tmpbuffer);
++			_vm->runScript(_vm->VAR(_vm->VAR_REMOTE_START_SCRIPT), 1, 0, params);
+ 			_vm->pop();
+ 		}
+ 		break;
+ 
+-	case PACKETTYPE_REMOTESTARTSCRIPTRETURN:
+-		{
+-			int datalen = json->child("data")->child("params")->asArray().size();
+-			params = (uint32 *)_tmpbuffer;
+-
+-			for (int i = 0; i < datalen; i++) {
+-				*params = json->child("data")->child("params")->asArray()[i]->asIntegerNumber();
+-				params++;
+-			}
+-
+-			_vm->runScript(_vm->VAR(_vm->VAR_REMOTE_START_SCRIPT), 1, 0, (int *)_tmpbuffer);
+-			int result = _vm->pop();
+-
+-			Common::String res = Common::String::format("\"result\": %d, \"callid\": %d", result,
+-					(int)json->child("data")->child("callid")->asIntegerNumber());
+-
+-			remoteSendData(PN_SENDTYPE_INDIVIDUAL, _fromUserId, PACKETTYPE_REMOTESTARTSCRIPTRESULT, res, PN_PRIORITY_HIGH);
+-		}
+-		break;
+-
+-	case PACKETTYPE_REMOTESTARTSCRIPTRESULT:
+-		//
+-		// Ignore it.
+-		//
+-
+-		break;
+-
+ 	case PACKETTYPE_REMOTESENDSCUMMARRAY:
+ 		{
+ 			int newArray = 0;
+@@ -1464,27 +973,25 @@ void Net::handleGameData(Common::JSONValue *json, int peerIndex) {
+ 			// Assume that the packet data contains a "SCUMM PACKAGE"
+ 			// and unpack it into an scumm array :-)
+ 
+-			int dim1start = json->child("data")->child("dim1start")->asIntegerNumber();
+-			int dim1end   = json->child("data")->child("dim1end")->asIntegerNumber();
+-			int dim2start = json->child("data")->child("dim2start")->asIntegerNumber();
+-			int dim2end   = json->child("data")->child("dim2end")->asIntegerNumber();
+-			int atype     = json->child("data")->child("type")->asIntegerNumber();
+-
+-			byte *data = _vm->defineArray(0, atype, dim2start, dim2end, dim1start, dim1end, true, &newArray);
++			if (_vm->VAR_NETWORK_RECEIVE_ARRAY_SCRIPT == 0xFF || !_vm->VAR(_vm->VAR_NETWORK_RECEIVE_ARRAY_SCRIPT)) {
++				warning("NETWORK: VAR_NETWORK_RECEIVE_ARRAY_SCRIPT not defined!");
++				return;
++			}
+ 
+-			int32 size = (dim1end - dim1start + 1) * (dim2end - dim2start + 1);
++			Common::JSONValue *from = json->child("data");
++			int dim1start = from->child("dim1start")->asIntegerNumber();
++			int dim1end   = from->child("dim1end")->asIntegerNumber();
++			int dim2start = from->child("dim2start")->asIntegerNumber();
++			int dim2end   = from->child("dim2end")->asIntegerNumber();
++			int atype     = from->child("type")->asIntegerNumber();
+ 
+-			int32 value;
++			byte *data = _vm->defineArray(0, atype, dim2start, dim2end, dim1start, dim1end, true, &newArray);
+ 
+-			for (int i = 0; i < size; i++) {
+-				value = json->child("data")->child("data")->asArray()[i]->asIntegerNumber();
++			const Common::JSONArray &values = from->child("data")->asArray();
++			for (uint i = 0; i < values.size(); i++) {
++				int32 value = (int32)(uint32)values[i]->asIntegerNumber();
+ 
+ 				switch (atype) {
+-				case ScummEngine_v90he::kByteArray:
+-				case ScummEngine_v90he::kStringArray:
+-					data[i] = value;
+-					break;
+-
+ 				case ScummEngine_v90he::kIntArray:
+ 					WRITE_LE_UINT16(data + i * 2, value);
+ 					break;
+@@ -1494,15 +1001,13 @@ void Net::handleGameData(Common::JSONValue *json, int peerIndex) {
+ 					break;
+ 
+ 				default:
+-					error("Net::remoteReceiveData(): Unknown array type %d", atype);
++					data[i] = value;
+ 				}
+ 			}
+ 
+-			memset(_tmpbuffer, 0, 25 * 4);
+-			WRITE_UINT32(_tmpbuffer, newArray);
+-
+ 			// Quick start the script (1st param is the new array)
+-			_vm->runScript(_vm->VAR(_vm->VAR_NETWORK_RECEIVE_ARRAY_SCRIPT), 1, 0, (int *)_tmpbuffer);
++			params[0] = newArray;
++			_vm->runScript(_vm->VAR(_vm->VAR_NETWORK_RECEIVE_ARRAY_SCRIPT), 1, 0, params);
+ 		}
+ 		break;
+ 	default:
+@@ -1511,7 +1016,6 @@ void Net::handleGameData(Common::JSONValue *json, int peerIndex) {
+ }
+ 
+ void Net::handleGameDataHost(Common::JSONValue *json, int peerIndex) {
+-	int from = json->child("from")->asIntegerNumber();
+ 	int to = json->child("to")->asIntegerNumber();
+ 	int toparam = json->child("toparam")->asIntegerNumber();
+ 	bool reliable = json->child("reliable")->asBool();
+@@ -1521,15 +1025,15 @@ void Net::handleGameDataHost(Common::JSONValue *json, int peerIndex) {
+ 		{
+ 			if (toparam == _myUserId) {
+ 				// It's for us, handle it.
+-				handleGameData(json, peerIndex);
++				if (!_isShuttingDown)
++					handleGameData(json);
+ 				return;
+ 			}
+ 			// It's for someone else, transfer it.
+-			if (!_userIdToName.contains(toparam)) {
++			if (!_userIdToPeerIndex.contains(toparam)) {
+ 				warning("NETWORK: Got individual message for %d, but we don't know this person!  Ignoring...", toparam);
+ 				return;
+ 			}
+-			debugC(DEBUG_NETWORK, "NETWORK: Transferring message to %s (%d), peerIndex: %d", _userIdToName[toparam].c_str(), toparam, _userIdToPeerIndex[toparam]);
+ 			Common::String str = Common::JSON::stringify(json);
+ 			_sessionHost->send(str.c_str(), _userIdToPeerIndex[toparam], 0, reliable);
+ 		}
+@@ -1540,32 +1044,23 @@ void Net::handleGameDataHost(Common::JSONValue *json, int peerIndex) {
+ 	case PN_SENDTYPE_HOST:
+ 		{
+ 			// It's for us, handle it.
+-			handleGameData(json, peerIndex);
++			if (!_isShuttingDown)
++				handleGameData(json);
+ 		}
+ 		break;
+ 	case PN_SENDTYPE_ALL:
+ 	case PN_SENDTYPE_ALL_RELIABLE:
+ 	case PN_SENDTYPE_ALL_RELIABLE_TIMED:
+ 		{
+-			// It's for all of us, including the host.
+-			// Don't handle data if we're shutting down, or the game will crash.
+-			if (!_isShuttingDown && from != _myUserId)
+-				handleGameData(json, peerIndex);
++			// It's for all of us, including the host, but not for who sent it. (Before our own script, which may end the game.)
+ 			Common::String str = Common::JSON::stringify(json);
+-			bool sentToSessionServer = false;
+-			for (int i = 0; i < _numUsers; i++) {
+-				if (i != _userIdToPeerIndex[from]) {
+-					if (i == _sessionServerPeer) {
+-						// If we are relaying game data, make sure that the data only get sent
+-						// to the session server only once.
+-						if (_isRelayingGame && !sentToSessionServer) {
+-							_sessionHost->send(str.c_str(), _sessionServerPeer, 0, reliable);
+-							sentToSessionServer = true;
+-						}
+-					} else
+-						_sessionHost->send(str.c_str(), i, 0, reliable);
+-				}
++			for (auto &i : _userIdToPeerIndex) {
++				if (i._value > -1 && i._value != peerIndex)
++					_sessionHost->send(str.c_str(), i._value, 0, reliable);
+ 			}
++			// Don't handle data if we're shutting down, or the game will crash.
++			if (!_isShuttingDown && peerIndex > -1)
++				handleGameData(json);
+ 		}
+ 		break;
+ 	default:
+diff --git a/engines/scumm/he/net/net_main.h b/engines/scumm/he/net/net_main.h
+index a7a78e67..621ed441 100644
+--- a/engines/scumm/he/net/net_main.h
++++ b/engines/scumm/he/net/net_main.h
+@@ -24,7 +24,6 @@
+ 
+ #include "backends/networking/enet/enet.h"
+ #include "backends/networking/enet/host.h"
+-#include "backends/networking/enet/socket.h"
+ #include "common/formats/json.h"
+ namespace Scumm {
+ 
+@@ -36,21 +35,10 @@ public:
+ 	~Net();
+ 
+ private:
+-	/**
+-	 * An address structure which stores the host and port.
+-	 */
+-	struct Address {
+-		Common::String host;
+-		int port;
+-		bool operator==(const Address &other) {
+-			return host == other.host && port == other.port;
+-		};
+-	};
+ 	/**
+ 	 * Structure for session storage.
+ 	 */
+ 	struct Session {
+-		bool local = false; ///< Indicates if session is found over LAN.
+ 		int id = -1;
+ 		Common::String host;
+ 		int port = 0;
+@@ -58,33 +46,9 @@ private:
+ 		int players = 0;
+ 		uint32 timestamp = 0;
+ 
+-		// For Moonbase map generation:
+-		uint8 mapGenerator = 0;
+-		int mapSeed = 0;
+-		int mapSize = 0;
+-		int mapTileset = 0;
+-		int mapEnergy = 0;
+-		int mapTerrain = 0;
+-		int mapWater = 0;
+-		Common::String encodedMap;
+ 		// Used to query map data over LAN.
+ 		bool getGeneratedMap = false;
+ 	};
+-	/**
+-	 * Converts a formatted string into an Address object.
+-	 *
+-	 * @param address A proper formatted string e.g. "127.0.0.1:9120", it may or may not contain a port number.
+-	 * @return Address
+-	 */
+-	Address getAddressFromString(Common::String address);
+-	/**
+-	 * Converts an Address object into a formatted string.
+-	 *
+-	 * @param address An address object.
+-	 * @return Common::String
+-	 */
+-	Common::String getStringFromAddress(Address address);
+-
+ public:
+ 	/**
+ 	 * Creates a session and add ourselves as a user.
+@@ -182,14 +146,6 @@ public:
+ 	 */
+ 	int endSession();
+ 
+-	/**
+-	 * Force a session server address to connect to when creating and joining sessions,
+-	 * overriding an existing configuration if any.
+-	 *
+-	 * @param sessionServer Address to a session server address.
+-	 * @note This will disable LAN hosting.
+-	 */
+-	void setSessionServer(Common::String sessionServer);
+ 	/**
+ 	 * Disallows anymore players from joining our session.
+ 	 */
+@@ -239,13 +195,12 @@ public:
+ 	/**
+ 	 * Setup and begin to query for active game sessions
+ 	 *
+-	 * @param connectToSessionServer Indicates that it should connect to the session server for Internet-wide connections
+ 	 * @retval 1 if ready
+ 	 * @retval 0 if not.
+ 	 * @see updateQuerySessions()
+ 	 * @see stopQuerySessions()
+ 	 */
+-	int32 startQuerySessions(bool connectToSessionServer = true);
++	int32 startQuerySessions();
+ 	/**
+ 	 * Make a session query request and updates the session list.
+ 	 *
+@@ -366,6 +321,26 @@ public:
+ 	void doNetworkOnceAFrame(int msecs);
+ 
+ private:
++	/**
++	 * What those who are looking for a game are told of ours.
++	 */
++	void describeSession();
++	/**
++	 * Look for games, and note those that answer.
++	 */
++	void serviceSearch();
++	/**
++	 * Do what somebody's message says, after checking it.
++	 *
++	 * @param userId Who sent it, -1 if they haven't joined.
++	 */
++	void handleMessage(Common::JSONValue *json, int peerIndex, int userId);
++	static bool isGameData(const Common::JSONObject &root);
++	/**
++	 * End the session when the host is gone.
++	 */
++	void lostHost();
++
+ 	/**
+ 	 * Attempt to connect to a game session with its address and port.
+ 	 *
+@@ -392,14 +367,6 @@ private:
+ 	 */
+ 	int doJoinSession(Session session);
+ 
+-	/**
+-	 * Generates a Moonbase Commander map based on the provided
+-	 * Session's configurations.
+-	 *
+-	 * @param session Session structure containing map data.
+-	 */
+-	void generateMoonbaseMap(Session session);
+-
+ 	/**
+ 	 * Sends remote data to peer(s).
+ 	 *
+@@ -415,42 +382,14 @@ private:
+ 	 */
+ 	int remoteSendData(int typeOfSend, int sendTypeParam, int type, Common::String data, int priority, int defaultRes = 0, bool wait = false, int callid = 0);
+ 
+-	/**
+-	 * Services the broadcast (LAN) socket.
+-	 *
+-	 * @return true
+-	 * @return false
+-	 */
+-	bool serviceBroadcast();
+-	/**
+-	 * Handles the data received from the broadcast (LAN) socket.
+-	 *
+-	 * @param data Data received.
+-	 * @param host Host name who sent the data.
+-	 * @param port Port number who sent the data.
+-	 */
+-	void handleBroadcastData(Common::String data, Common::String host, int port);
+-	/**
+-	 * Servies the connection to the session server.
+-	 */
+-	void serviceSessionServer();
+-	/**
+-	 * Handles data received from the session server.
+-	 *
+-	 * @param data Data received.
+-	 */
+-	void handleSessionServerData(Common::String data);
+ 	/**
+ 	 * Service sesssion host.
+ 	 */
+ 	void remoteReceiveData();
+ 	/**
+-	 * Handle game data received from session host.
+-	 *
+-	 * @param json JSON object containing game data.
+-	 * @param peerIndex Index of a peer who sent this data.
++	 * Do what a message of the game says, which must have been checked.
+ 	 */
+-	void handleGameData(Common::JSONValue *json, int peerIndex);
++	void handleGameData(Common::JSONValue *json);
+ 	/**
+ 	 * Handle game data received and transfer to peers if needed.
+ 	 *
+@@ -531,7 +470,6 @@ public:
+ 	int _myUserId;
+ 	int _fromUserId;
+ 
+-	int _sessionId; // Session ID received from the session server.
+ 
+ private:
+ 	ScummEngine_v90he *_vm;
+@@ -541,7 +479,6 @@ private:
+ 
+ 	Networking::ENet::ENet *_enet;
+ 
+-	byte *_tmpbuffer;
+ 
+ 	int _numUsers;
+ 	int _numBots;
+@@ -549,8 +486,6 @@ private:
+ 	int _userIdCounter;
+ 	Common::HashMap<int, Common::String> _userIdToName;
+ 	Common::HashMap<int, int> _userIdToPeerIndex;
+-	Common::HashMap<int, Common::String> _userIdToAddress;
+-	Common::HashMap<Common::String, int> _addressToUserId;
+ 
+ 	Common::String _sessionName;
+ 	Networking::ENet::Host *_sessionHost;
+@@ -566,23 +501,12 @@ private:
+ 	Common::String _encodedMap;
+ 
+ 	bool _isShuttingDown;
++	bool _joinable; ///< Whether others can join our session now.
+ 
+ 	Common::Queue<Common::JSONValue *> _hostDataQueue;
+-	Common::Queue<int> _peerIndexQueue;
+ 
+ 	Common::Array<Session> _sessions;
+-	int _hostPort;
+-
+-	// For broadcasting our game session over LAN.
+-	Networking::ENet::Socket *_broadcastSocket;
+-
+-	// For creating/joining sessions over the Internet.
+-	Networking::ENet::Host *_sessionServerHost;
+-	Address _sessionServerAddress;
+-	bool _forcedAddress;
+-	bool _gotSessions;
+-	int _sessionServerPeer;
+-	bool _isRelayingGame; ///< If we're relaying in-game data over the session server or not.
++
+ };
+ 
+ } // End of namespace Scumm

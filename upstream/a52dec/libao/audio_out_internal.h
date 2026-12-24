@@ -1,0 +1,78 @@
+/*
+ * audio_out_internal.h
+ * Copyright (C) 2000-2003 Michel Lespinasse <walken@zoy.org>
+ * Copyright (C) 1999-2000 Aaron Holtzman <aholtzma@ess.engr.uvic.ca>
+ *
+ * This file is part of a52dec, a free ATSC A-52 stream decoder.
+ * See http://liba52.sourceforge.net/ for updates.
+ *
+ * a52dec is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * a52dec is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
+
+#ifdef LIBA52_DOUBLE
+typedef float convert_t;
+#else
+typedef sample_t convert_t;
+#endif
+
+extern ao_open_t ao_oss_open;
+extern ao_open_t ao_ossdolby_open;
+extern ao_open_t ao_oss4_open;
+extern ao_open_t ao_oss6_open;
+extern ao_open_t ao_solaris_open;
+extern ao_open_t ao_solarisdolby_open;
+extern ao_open_t ao_al_open;
+extern ao_open_t ao_aldolby_open;
+extern ao_open_t ao_al4_open;
+extern ao_open_t ao_al6_open;
+extern ao_open_t ao_win_open;
+extern ao_open_t ao_windolby_open;
+extern ao_open_t ao_wav_open;
+extern ao_open_t ao_wavdolby_open;
+extern ao_open_t ao_wav6_open;
+extern ao_open_t ao_aif_open;
+extern ao_open_t ao_aifdolby_open;
+extern ao_open_t ao_peak_open;
+extern ao_open_t ao_peakdolby_open;
+extern ao_open_t ao_null_open;
+extern ao_open_t ao_null4_open;
+extern ao_open_t ao_null6_open;
+extern ao_open_t ao_float_open;
+
+#ifdef LIBA52_FIXED
+#define CONVERT_LEVEL (1 << 26)
+#define CONVERT_BIAS 0
+#else
+#define CONVERT_LEVEL 1
+#define CONVERT_BIAS 384
+#endif
+
+void convert2s16_1 (convert_t * f, int16_t * s16);
+void convert2s16_2 (convert_t * f, int16_t * s16);
+void convert2s16_3 (convert_t * f, int16_t * s16);
+void convert2s16_4 (convert_t * f, int16_t * s16);
+void convert2s16_5 (convert_t * f, int16_t * s16);
+int channels_multi (int flags);
+void convert2s16_multi (convert_t * f, int16_t * s16, int flags);
+void convert2s16_wav (convert_t * f, int16_t * s16, int flags);
+void s16_swap (int16_t * s16, int channels);
+
+#ifdef WORDS_BIGENDIAN
+#define s16_LE(s16,channels) s16_swap (s16, channels)
+#define s16_BE(s16,channels) do {} while (0)
+#else
+#define s16_LE(s16,channels) do {} while (0)
+#define s16_BE(s16,channels) s16_swap (s16, channels)
+#endif

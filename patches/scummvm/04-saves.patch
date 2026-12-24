@@ -1,0 +1,318 @@
+diff --git a/backends/fs/stdiostream.cpp b/backends/fs/stdiostream.cpp
+index 525bd112..b05a363c 100644
+--- a/backends/fs/stdiostream.cpp
++++ b/backends/fs/stdiostream.cpp
+@@ -35,6 +35,10 @@
+ #include "backends/fs/stdiostream.h"
+ #include "common/textconsole.h"
+ 
++#if defined(POSIX)
++#include <unistd.h>
++#endif
++
+ #if defined(__DC__)
+ // libronin doesn't support rename
+ #define STDIOSTREAM_NO_ATOMIC_SUPPORT
+@@ -48,12 +52,15 @@
+ #define STDIOSTREAM_NO_ATOMIC_SUPPORT
+ #endif
+ 
+-StdioStream::StdioStream(void *handle) : _handle(handle), _path(nullptr) {
++StdioStream::StdioStream(void *handle) : _handle(handle), _path(nullptr), _failed(false) {
+ 	assert(handle);
+ }
+ 
+ StdioStream::~StdioStream() {
+-	fclose((FILE *)_handle);
++	if (_path)
++		finalize();
++	if (fclose((FILE *)_handle) != 0)
++		_failed = true;
+ 
+ 	if (!_path) {
+ 		return;
+@@ -64,7 +71,11 @@ StdioStream::~StdioStream() {
+ 	Common::String tmpPath(*_path);
+ 	tmpPath += ".tmp";
+ 
+-	if (!moveFile(tmpPath, *_path)) {
++	if (_failed) {
++		// The disk is full, or the game gave up: what was there before is better than half a file
++		warning("Not written, the old file stays: %s", _path->c_str());
++		(void)remove(tmpPath.c_str());
++	} else if (!moveFile(tmpPath, *_path)) {
+ 		warning("Couldn't save file %s", _path->c_str());
+ 	}
+ 
+@@ -92,7 +103,7 @@ bool StdioStream::moveFile(const Common::String &src, const Common::String &dst)
+ }
+ 
+ bool StdioStream::err() const {
+-	return ferror((FILE *)_handle) != 0;
++	return _failed || ferror((FILE *)_handle) != 0;
+ }
+ 
+ void StdioStream::clearErr() {
+@@ -166,11 +177,26 @@ bool StdioStream::setBufferSize(uint32 bufferSize) {
+ }
+ 
+ uint32 StdioStream::write(const void *ptr, uint32 len) {
+-	return fwrite(ptr, 1, len, (FILE *)_handle);
++	const uint32 written = fwrite(ptr, 1, len, (FILE *)_handle);
++	if (written != len)
++		_failed = true;
++	return written;
+ }
+ 
+ bool StdioStream::flush() {
+-	return fflush((FILE *)_handle) == 0;
++	if (fflush((FILE *)_handle) == 0)
++		return true;
++	_failed = true;
++	return false;
++}
++
++void StdioStream::finalize() {
++	flush();
++#if defined(POSIX)
++	// On the disk before it replaces another file: a computer that loses power would else be left with neither
++	if (_path && !_failed && fsync(fileno((FILE *)_handle)) != 0)
++		_failed = true;
++#endif
+ }
+ 
+ StdioStream *StdioStream::makeFromPathHelper(const Common::String &path, WriteMode writeMode,
+diff --git a/backends/fs/stdiostream.h b/backends/fs/stdiostream.h
+index e8183697..752e7259 100644
+--- a/backends/fs/stdiostream.h
++++ b/backends/fs/stdiostream.h
+@@ -39,6 +39,8 @@ protected:
+ 	/** File handle to the actual file. */
+ 	void *_handle;
+ 	Common::String *_path;
++	/** Something could not be written, or shouldn't have been: sticky, unlike the error of the file handle. */
++	bool _failed;
+ 
+ 	static StdioStream *makeFromPathHelper(const Common::String &path, WriteMode writeMode,
+ 			StdioStream *(*factory)(void *handle));
+@@ -63,6 +65,8 @@ public:
+ 
+ 	uint32 write(const void *dataPtr, uint32 dataSize) override;
+ 	bool flush() override;
++	void finalize() override;
++	void abandon() override { _failed = true; }
+ 
+ 	int64 pos() const override;
+ 	int64 size() const override;
+diff --git a/backends/saves/default/default-saves.cpp b/backends/saves/default/default-saves.cpp
+index 95874945..32f9038b 100644
+--- a/backends/saves/default/default-saves.cpp
++++ b/backends/saves/default/default-saves.cpp
+@@ -163,8 +163,8 @@ Common::OutSaveFile *DefaultSaveFileManager::openForSaving(const Common::String
+ 		fileNode = file->_value;
+ 	}
+ 
+-	// Open the file for saving.
+-	Common::SeekableWriteStream *const sf = fileNode.createWriteStream(false);
++	// Open the file for saving. It takes the old one's place once it is whole.
++	Common::SeekableWriteStream *const sf = fileNode.createWriteStream(true);
+ 	if (!sf)
+ 		return nullptr;
+ 	Common::OutSaveFile *const result = new Common::OutSaveFile(compress ? Common::wrapCompressedWriteStream(sf) : sf);
+diff --git a/backends/saves/savefile.cpp b/backends/saves/savefile.cpp
+index 2fe7c81e..70292f8c 100644
+--- a/backends/saves/savefile.cpp
++++ b/backends/saves/savefile.cpp
+@@ -45,6 +45,10 @@ void OutSaveFile::finalize() {
+ 	_wrapped->finalize();
+ }
+ 
++void OutSaveFile::abandon() {
++	_wrapped->abandon();
++}
++
+ bool OutSaveFile::flush() { return _wrapped->flush(); }
+ 
+ uint32 OutSaveFile::write(const void *dataPtr, uint32 dataSize) {
+diff --git a/common/compression/zlib.cpp b/common/compression/zlib.cpp
+index 2404185e..5bbe4406 100644
+--- a/common/compression/zlib.cpp
++++ b/common/compression/zlib.cpp
+@@ -372,6 +372,9 @@ public:
+ 
+ 	~GZipWriteStream() {
+ 		finalize();
++		// Incomplete, though every byte of it was written
++		if (_zlibErr != Z_OK && _zlibErr != Z_STREAM_END)
++			_wrapped->abandon();
+ 		deflateEnd(&_stream);
+ 	}
+ 
+@@ -386,6 +389,10 @@ public:
+ 		_wrapped->clearErr();
+ 	}
+ 
++	void abandon() override {
++		_wrapped->abandon();
++	}
++
+ 	void finalize() override {
+ 		if (_zlibErr != Z_OK)
+ 			return;
+diff --git a/common/savefile.h b/common/savefile.h
+index d93d03b0..8951eead 100644
+--- a/common/savefile.h
++++ b/common/savefile.h
+@@ -84,6 +84,9 @@ public:
+ 	 */
+ 	void finalize() override;
+ 
++	/** The old file, if there was one, stays. */
++	void abandon() override;
++
+ 	/**
+ 	 * Commit any buffered data to the underlying channel or
+ 	 * storage medium. Unbuffered streams can use the default
+diff --git a/common/stream.h b/common/stream.h
+index b7fbf85e..52a7ec2d 100644
+--- a/common/stream.h
++++ b/common/stream.h
+@@ -119,6 +119,12 @@ public:
+ 		flush();
+ 	}
+ 
++	/**
++	 * What was written so far is of no use. A file that replaces another
++	 * when it is closed doesn't, and the old one stays.
++	 */
++	virtual void abandon() {}
++
+ 	/**
+ 	* Obtain the current value of the stream position indicator.
+ 	*
+diff --git a/engines/engine.cpp b/engines/engine.cpp
+index ebc89478..e8d43bb7 100644
+--- a/engines/engine.cpp
++++ b/engines/engine.cpp
+@@ -81,6 +81,10 @@ static void defaultOutputFormatter(char *dst, const char *src, size_t dstSize) {
+ }
+ 
+ static bool defaultErrorHandler(const char *msg) {
++#ifdef POGUE_BACKEND
++	// No console: the game ends, and says why
++	return false;
++#endif
+ 	bool handled = false;
+ 
+ 	// Unless this error -originated- within the debugger itself, we
+@@ -690,7 +694,7 @@ void Engine::saveAutosaveIfEnabled() {
+ 	_autoSaving = true;
+ 
+ 	bool saveFlag = canSaveAutosaveCurrently();
+-	const Common::String autoSaveName = Common::convertFromU32String(_("Autosave"));
++	const Common::String autoSaveName = "Autosave";
+ 
+ 	// First check for an existing savegame in the slot, and if present, if it's an autosave
+ 	if (saveFlag)
+@@ -1092,7 +1096,11 @@ Common::Error Engine::saveGameState(int slot, const Common::String &desc, bool i
+ 		getMetaEngine()->appendExtendedSave(saveFile, getTotalPlayTime(), desc, isAutosave);
+ 
+ 		saveFile->finalize();
++		if (saveFile->err())
++			result = Common::kWritingFailed;
+ 	}
++	if (result.getCode() != Common::kNoError)
++		saveFile->abandon();
+ 
+ 	delete saveFile;
+ 	return result;
+diff --git a/engines/mm/xeen/saves.cpp b/engines/mm/xeen/saves.cpp
+index 86c3635d..7ef8632f 100644
+--- a/engines/mm/xeen/saves.cpp
++++ b/engines/mm/xeen/saves.cpp
+@@ -290,7 +290,7 @@ bool SavesManager::saveGame() {
+ }
+ 
+ void SavesManager::doAutosave() {
+-	if (saveGameState(kAutoSaveSlot, _("Autosave")).getCode() != Common::kNoError)
++	if (saveGameState(kAutoSaveSlot, "Autosave").getCode() != Common::kNoError)
+ 		g_vm->GUIError(_("Failed to autosave"));
+ }
+ 
+diff --git a/engines/savestate.cpp b/engines/savestate.cpp
+index 0e2c0014..82700bbd 100644
+--- a/engines/savestate.cpp
++++ b/engines/savestate.cpp
+@@ -100,7 +100,8 @@ bool SaveStateDescriptor::isAutosave() const {
+ 
+ bool SaveStateDescriptor::hasAutosaveName() const
+ {
+-	const Common::U32String &autosave = _("Autosave");
++	// The same in every language, as the language can be another by the next time
++	const Common::U32String autosave("Autosave");
+ 	const Common::U32String description32 = _description.decode();
+ 
+ 	// if the save file name is long enough, just check if it starts with "Autosave"
+diff --git a/engines/sci/sci.cpp b/engines/sci/sci.cpp
+index b4d28b79..70d3e1ab 100644
+--- a/engines/sci/sci.cpp
++++ b/engines/sci/sci.cpp
+@@ -898,6 +898,9 @@ Common::String SciEngine::getSavegamePattern() const {
+ }
+ 
+ Common::String SciEngine::getFilePrefix() const {
++	// Games that take over characters look for files that begin with the name of the game before
++	if (_targetName.hasPrefix("sci-"))
++		return Common::String(_targetName.c_str() + 4);
+ 	return _targetName;
+ }
+ 
+diff --git a/engines/sky/metaengine.cpp b/engines/sky/metaengine.cpp
+index a392a294..c757a0ca 100644
+--- a/engines/sky/metaengine.cpp
++++ b/engines/sky/metaengine.cpp
+@@ -215,7 +215,7 @@ SaveStateList SkyMetaEngine::listSaves(const char *target) const {
+ 		Common::InSaveFile *in = saveFileMan->openForLoading(*file);
+ 		if (in) {
+ 			if (slotNum == 0)
+-				saveList.push_back(SaveStateDescriptor(this, slotNum, _("Autosave")));
++				saveList.push_back(SaveStateDescriptor(this, slotNum, "Autosave"));
+ 			else
+ 				saveList.push_back(SaveStateDescriptor(this, slotNum, savenames[slotNum - 1]));
+ 			delete in;
+diff --git a/engines/twine/twine.cpp b/engines/twine/twine.cpp
+index 1cf2a621..f3d57867 100644
+--- a/engines/twine/twine.cpp
++++ b/engines/twine/twine.cpp
+@@ -333,7 +333,8 @@ Common::Error TwinEEngine::run() {
+ 	_renderer->init(w, h);
+ 	_grid->init(w, h);
+ 	initAll();
+-	introduction();
++	if (!ConfMan.hasKey("save_slot"))
++		introduction();
+ 	_sound->stopSamples();
+ 	saveFrontBuffer();
+ 
+@@ -458,6 +459,8 @@ void TwinEEngine::wipeSaveSlot(int slot) {
+ 	saveFileMan->removeSavefile(saveFile);
+ }
+ 
++// (the menu before a game doesn't look whether anything was loaded)
++bool TwinEEngine::canLoadGameStateCurrently(Common::U32String *msg) { return _scene->isGameRunning(); }
+ bool TwinEEngine::canSaveGameStateCurrently(Common::U32String *msg) { return _scene->isGameRunning() && _scene->_sceneHero->_genBody != BodyType::btNone; }
+ 
+ Common::Error TwinEEngine::loadGameStream(Common::SeekableReadStream *stream) {
+diff --git a/engines/twine/twine.h b/engines/twine/twine.h
+index f7fc088a..1940e8d9 100644
+--- a/engines/twine/twine.h
++++ b/engines/twine/twine.h
+@@ -243,7 +243,7 @@ public:
+ 	Common::Error run() override;
+ 	bool hasFeature(EngineFeature f) const override;
+ 
+-	bool canLoadGameStateCurrently(Common::U32String *msg = nullptr) override { return true; }
++	bool canLoadGameStateCurrently(Common::U32String *msg = nullptr) override;
+ 	bool canSaveGameStateCurrently(Common::U32String *msg = nullptr) override;
+ 
+ 	Common::Error loadGameStream(Common::SeekableReadStream *stream) override;

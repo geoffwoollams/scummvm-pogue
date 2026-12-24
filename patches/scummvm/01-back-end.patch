@@ -1,0 +1,34 @@
+diff --git a/configure b/configure
+index ff45575d..ff65f5d6 100755
+--- a/configure
++++ b/configure
+@@ -4382,6 +4382,9 @@ case $_backend in
+ 		fi
+ 		_sdl=auto
+ 		;;
++	pogue)
++		append_var DEFINES "-DPOGUE_BACKEND"
++		;;
+ 	psp)
+ 		append_var DEFINES "-D__PSP__"
+ 		append_var DEFINES "-DDISABLE_COMMAND_LINE"
+@@ -4864,7 +4867,7 @@ fi
+ # Enable 16bit support only for backends which support it
+ #
+ case $_backend in
+-	3ds | android | dc | ds | emscripten | ios7 | kolibrios | maemo | null | opendingux | miyoomini | miyoo | openpandora | psp | psp2 | sailfish | samsungtv | sdl | switch | wii)
++	3ds | android | dc | ds | emscripten | ios7 | kolibrios | maemo | null | pogue | opendingux | miyoomini | miyoo | openpandora | psp | psp2 | sailfish | samsungtv | sdl | switch | wii)
+ 		if test "$_16bit" = auto ; then
+ 			_16bit=yes
+ 		else
+@@ -6860,6 +6863,10 @@ if test "$_opengl_mode" != none ; then
+ 					;;
+ 			esac
+ 			;;
++		pogue)
++			_opengl_mode=gl
++			_opengl_glad=yes
++			;;
+ 		sailfish)
+ 		        _opengl_mode=gles2
+ 		        _opengl_glad=yes

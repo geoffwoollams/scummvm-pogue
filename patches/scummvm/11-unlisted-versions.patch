@@ -1,0 +1,34 @@
+diff --git a/engines/scumm/detection.cpp b/engines/scumm/detection.cpp
+index 527fcd73..cdce4b55 100644
+--- a/engines/scumm/detection.cpp
++++ b/engines/scumm/detection.cpp
+@@ -245,6 +245,8 @@ DetectedGames ScummMetaEngineDetection::detectGames(const Common::FSList &fslist
+ 			game.gameSupportLevel = kUnstableGame;
+ 		else if (x->game.features & GF_TESTING)
+ 			game.gameSupportLevel = kTestingGame;
++		// A version nobody has listed
++		game.hasUnknownFiles = !findInMD5Table(x->md5.c_str());
+ 
+ 		detectedGames.push_back(game);
+ 	}
+diff --git a/engines/sky/detection.cpp b/engines/sky/detection.cpp
+index b518bd65..1ec76333 100644
+--- a/engines/sky/detection.cpp
++++ b/engines/sky/detection.cpp
+@@ -213,6 +213,7 @@ DetectedGames SkyMetaEngineDetection::detectGames(const Common::FSList &fslist,
+ 			game.setGUIOptions(sv->guioptions);
+ 		} else {
+ 			game = DetectedGame(getName(), skySetting.gameId, skySetting.description, lang);
++			game.hasUnknownFiles = true;
+ 		}
+ 
+ 		if (lang == Common::Language::UNK_LANG) {
+@@ -233,6 +234,8 @@ DetectedGames SkyMetaEngineDetection::detectGames(const Common::FSList &fslist,
+ 		DetectedGame game;
+ 		Common::Language lang = Common::Language::UNK_LANG;
+ 		game = DetectedGame(getName(), ibassSetting.gameId, ibassSetting.description, lang);
++		// (any file may have this name)
++		game.hasUnknownFiles = ibassDiskSize != 9737168;
+ 		detectedGames.push_back(game);
+ 	}
+ 

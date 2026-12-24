@@ -1,0 +1,78 @@
+diff --git a/engines/engine.cpp b/engines/engine.cpp
+index 8c55932d..ebc89478 100644
+--- a/engines/engine.cpp
++++ b/engines/engine.cpp
+@@ -284,7 +284,14 @@ void initCommonGFX(bool is3D) {
+ 
+ // Please leave the splash screen in working order for your releases, even if they're commercial.
+ // This is a proper and good way to show your appreciation for our hard work over these years.
++#ifdef POGUE_BACKEND
++namespace pogue {
++void Menu();
++}
++bool splash = true;
++#else
+ bool splash = false;
++#endif
+ 
+ #include "logo_data.h"
+ 
+@@ -638,6 +645,10 @@ bool Engine::warnBeforeOverwritingAutosave() {
+ 		_targetName.c_str(), getAutosaveSlot());
+ 	if (!desc.isValid() || desc.isAutosave())
+ 		return true;
++#ifdef POGUE_BACKEND
++	// A save of the player's own: it stays, and nothing is asked in the middle of the game
++	return false;
++#endif
+ 	Common::U32StringArray altButtons;
+ 	altButtons.push_back(_("Delete"));
+ 	altButtons.push_back(_("Skip autosave"));
+@@ -811,6 +822,10 @@ void Engine::drawHotspots() {
+ }
+ 
+ void Engine::openMainMenuDialog() {
++#ifdef POGUE_BACKEND
++	pogue::Menu();
++	return;
++#endif
+ 	if (!_mainMenuDialog)
+ 		_mainMenuDialog = new MainMenuDialog(this);
+ 	Common::TextToSpeechManager *ttsMan = g_system->getTextToSpeechManager();
+diff --git a/gui/saveload.cpp b/gui/saveload.cpp
+index 5b231898..da7919b7 100644
+--- a/gui/saveload.cpp
++++ b/gui/saveload.cpp
+@@ -29,6 +29,12 @@
+ #include "engines/engine.h"
+ #include "engines/metaengine.h"
+ 
++#ifdef POGUE_BACKEND
++namespace pogue {
++int ChooseSave(bool saving);
++}
++#endif
++
+ namespace GUI {
+ 
+ SaveLoadChooser::SaveLoadChooser(bool saveMode)
+@@ -91,6 +97,9 @@ int SaveLoadChooser::runModalWithCurrentTarget() {
+ }
+ 
+ int SaveLoadChooser::runModalWithMetaEngineAndTarget(const MetaEngine *engine, const Common::String &target) {
++#ifdef POGUE_BACKEND
++	return pogue::ChooseSave(_saveMode);
++#endif
+ 	selectChooser(engine);
+ 	if (!_impl)
+ 		return -1;
+@@ -121,6 +130,9 @@ int SaveLoadChooser::runModalWithMetaEngineAndTarget(const MetaEngine *engine, c
+ }
+ 
+ const Common::String SaveLoadChooser::getResultString() const {
++#ifdef POGUE_BACKEND
++	return createDefaultSaveDescription(0);
++#endif
+ 	assert(_impl);
+ 	return _impl->getResultString();
+ }

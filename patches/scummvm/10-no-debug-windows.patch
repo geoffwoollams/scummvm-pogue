@@ -1,0 +1,86 @@
+diff --git a/backends/imgui/IconsMaterialSymbols.h b/backends/imgui/IconsMaterialSymbols.h
+new file mode 100644
+index 00000000..8080d797
+--- /dev/null
++++ b/backends/imgui/IconsMaterialSymbols.h
+@@ -0,0 +1,40 @@
++// Pictures of the debugging tools, whose windows are not in this program: no picture.
++#pragma once
++
++#define ICON_MS_ALARM_ON ""
++#define ICON_MS_ARROWS_OUTWARD ""
++#define ICON_MS_ARTICLE_SHORTCUT ""
++#define ICON_MS_ASSIGNMENT_ADD ""
++#define ICON_MS_BACKGROUND_REPLACE ""
++#define ICON_MS_BRAND_AWARENESS ""
++#define ICON_MS_CHAT ""
++#define ICON_MS_COMPRESS ""
++#define ICON_MS_CROP ""
++#define ICON_MS_DETECTION_AND_ZONE ""
++#define ICON_MS_DOWNLOAD ""
++#define ICON_MS_FRONT_HAND ""
++#define ICON_MS_GRID_VIEW ""
++#define ICON_MS_HEIGHT ""
++#define ICON_MS_HIDE_IMAGE ""
++#define ICON_MS_IMAGE ""
++#define ICON_MS_INBOX_CUSTOMIZE ""
++#define ICON_MS_INVENTORY ""
++#define ICON_MS_MANUFACTURING ""
++#define ICON_MS_MASKED_TRANSITIONS ""
++#define ICON_MS_MOUSE ""
++#define ICON_MS_MOVE_TO_INBOX ""
++#define ICON_MS_OUTDOOR_GARDEN ""
++#define ICON_MS_PERSON ""
++#define ICON_MS_PERSON_OFF ""
++#define ICON_MS_PICTURE_IN_PICTURE ""
++#define ICON_MS_PUBLIC ""
++#define ICON_MS_REPEAT ""
++#define ICON_MS_SETTINGS_BACKUP_RESTORE ""
++#define ICON_MS_SKIP_NEXT ""
++#define ICON_MS_STEP_OVER ""
++#define ICON_MS_TIMER ""
++#define ICON_MS_TOUCHPAD_MOUSE ""
++#define ICON_MS_TRANSITION_FADE ""
++#define ICON_MS_UPLOAD ""
++#define ICON_MS_UPLOAD_FILE ""
++#define ICON_MS_VISIBILITY_OFF ""
+diff --git a/backends/imgui/components/imgui_logger.h b/backends/imgui/components/imgui_logger.h
+new file mode 100644
+index 00000000..5ee0b793
+--- /dev/null
++++ b/backends/imgui/components/imgui_logger.h
+@@ -0,0 +1,2 @@
++// The windows of the debugging tools are not in this program. The files that would show them include this.
++#pragma once
+diff --git a/backends/imgui/components/imgui_memory_editor.h b/backends/imgui/components/imgui_memory_editor.h
+new file mode 100644
+index 00000000..5ee0b793
+--- /dev/null
++++ b/backends/imgui/components/imgui_memory_editor.h
+@@ -0,0 +1,2 @@
++// The windows of the debugging tools are not in this program. The files that would show them include this.
++#pragma once
+diff --git a/backends/imgui/imgui.h b/backends/imgui/imgui.h
+new file mode 100644
+index 00000000..5ee0b793
+--- /dev/null
++++ b/backends/imgui/imgui.h
+@@ -0,0 +1,2 @@
++// The windows of the debugging tools are not in this program. The files that would show them include this.
++#pragma once
+diff --git a/backends/imgui/imgui_fonts.h b/backends/imgui/imgui_fonts.h
+new file mode 100644
+index 00000000..5ee0b793
+--- /dev/null
++++ b/backends/imgui/imgui_fonts.h
+@@ -0,0 +1,2 @@
++// The windows of the debugging tools are not in this program. The files that would show them include this.
++#pragma once
+diff --git a/backends/imgui/imgui_utils.h b/backends/imgui/imgui_utils.h
+new file mode 100644
+index 00000000..5ee0b793
+--- /dev/null
++++ b/backends/imgui/imgui_utils.h
+@@ -0,0 +1,2 @@
++// The windows of the debugging tools are not in this program. The files that would show them include this.
++#pragma once

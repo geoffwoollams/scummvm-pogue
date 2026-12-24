@@ -1,0 +1,196 @@
+# Whose source is in upstream/, which is built from as it is, with patches/ over a copy of scummvm's: a name, where from, and
+# the commit. Under each is what was left out of it, in .gitignore's way of writing. .git* is left out of all
+# of them, as those files would steer this repository's git.
+# scripts/update-source.sh writes the folder from this file, and the commits here.
+scummvm https://github.com/scummvm/scummvm.git 7d2709da5136866589f7602f5f5a7b17de03420e
+    # other systems, packages, manuals and tests
+    /*.md
+    !/README.md
+    /TODO
+    /vcpkg.json
+    /doc/
+    /icons/
+    /test/
+    /backends/platform/*
+    /backends/imgui/
+    /dists/*
+    !/dists/engine-data/
+    !/dists/pred.dic
+    /devtools/packaging/
+    /devtools/create_bladerunner/
+    /devtools/create_pink/
+    /engines/director/lingo/tests/
+    /backends/vkeybd/packs/vkeybd_small*
+    /gui/themes/residualvm*
+    /gui/themes/scummclassic*
+    /gui/themes/scummmodern*
+    /devtools/create_project/
+    /devtools/contrib/
+    # fonts.dat and fonts-cjk.dat have these
+    /dists/engine-data/fonts/
+    # not used
+    /dists/engine-data/fonts-imgui.dat
+    /dists/engine-data/testbed-audiocd-files/
+    /dists/engine-data/helpdialog.zip
+    /dists/engine-data/achievements.dat
+    # fonts, filters and icons; src/ has its own of some
+    /dists/engine-data/classicmacfonts.dat
+    /dists/engine-data/macgui.dat
+    /dists/engine-data/darkseed.dat
+    /graphics/fonts/amigafont.cpp
+    /gui/themes/shaders.dat
+    /gui/themes/shaders/
+    /gui/themes/gui-icons.dat
+    /engines/scumm/he/moonbase/map_data.h
+    # engines that aren't built, data files that a player adds or that the engines can do without, and what makes them
+    /dists/engine-data/cryo.dat
+    /dists/engine-data/macs2_translation.dat
+    /dists/engine-data/monkey4-patch.m4b
+    /dists/engine-data/myst3.dat
+    /dists/engine-data/neverhood.dat
+    /devtools/create_cryo/
+    /devtools/create_myst3/
+    /devtools/create_neverhood/
+    /dists/engine-data/access.dat
+    /dists/engine-data/cryomni3d.dat
+    /dists/engine-data/eem.dat
+    /dists/engine-data/freescape.dat
+    /dists/engine-data/got.*
+    /dists/engine-data/kyra.dat
+    /dists/engine-data/macventure.dat
+    /dists/engine-data/mm.dat
+    /dists/engine-data/mort.dat
+    /dists/engine-data/nancy.dat
+    /dists/engine-data/prince_translation.dat
+    /dists/engine-data/teenagent.dat
+    /dists/engine-data/titanic.dat
+    /dists/engine-data/toon.dat
+    /dists/engine-data/ultima.dat
+    /devtools/create_access/
+    /devtools/create_achievements/
+    /devtools/create_cryomni3d/
+    /devtools/create_eem/
+    /devtools/create_freescape/
+    /devtools/create_kyradat/
+    /devtools/create_macgui/
+    /devtools/create_macventure/
+    /devtools/create_mm/
+    /devtools/create_mortdat/
+    /devtools/extract_mort/
+    /devtools/create_nancy/
+    /devtools/create_teenagent/
+    /devtools/create_titanic/
+    /devtools/create_toon/
+    /devtools/create_ultima/
+    /engines/access/
+    /engines/awe/
+    /engines/mads/
+SDL3 https://github.com/libsdl-org/SDL.git 147a8ee32dbf9ac02f3794964490687b6bbda1bc
+    /*.md
+    !/README.md
+    !/CREDITS.md
+    /VisualC/
+    /VisualC-GDK/
+    /Xcode/
+    /android-project/
+    /docs/
+    /examples/
+    /test/
+    /src/hidapi/documentation/
+    /src/hidapi/testgui/
+pogue-overlay https://github.com/geoffwoollams/pogue-overlay.git 2240568775fd846048b4ee873a9d3128fc6dd491
+    # not built
+    /demo/
+    /docker/
+    /docs/
+    /scripts/
+    /tests/
+# The crates pogue-overlay's core/Cargo.lock names, as cargo vendor writes them. Each has its licence with it
+crates https://crates.io pogue-overlay/core/Cargo.lock
+    /flate2-*/AGENTS.md
+    /zlib-rs-*/src/deflate/test-data/paper-100k.pdf
+zlib https://github.com/madler/zlib.git da607da739fa6047df13e66a2af6b8bec7c2a498
+    /contrib/
+    /doc/
+    /examples/
+    /test/
+libpng https://github.com/pnggroup/libpng.git cd952f49f95bb27154ae77dbb103032d95f6e580
+    /contrib/
+    /tests/
+    /projects/
+    /ci/
+    /manuals/
+    /*.pdf
+libjpeg-turbo https://github.com/libjpeg-turbo/libjpeg-turbo.git 1c00544ba99ec151c3f4aa3c93c099f9079950cc
+    /doc/
+    /fuzz/
+    /testimages/
+    /java/
+giflib https://git.code.sf.net/p/giflib/code edff4aed17f857442ab0cac31566572ba08f93d3
+    /doc/
+    /pic/
+    /tests/
+freetype https://github.com/freetype/freetype.git 37515cf56ba3349656049edbed89ffc6f6466f2d
+    /tests/
+    /docs/*
+    !/docs/FTL.TXT
+    !/docs/GPLv2.TXT
+    /subprojects/
+fribidi https://github.com/fribidi/fribidi.git 15393e4937aa95bcf865d92143735746aeb654fa
+    /test/
+    /doc/
+    /bin/
+ogg https://github.com/xiph/ogg.git be05b13e98b048f0b5a0f5fa8ce514d56db5f822
+    /doc/
+vorbis https://github.com/xiph/vorbis.git 0657aee69dec8508a0011f47f3b69d7538e9d262
+    /doc/
+    /test/
+    /vq/
+    /examples/
+theora https://github.com/xiph/theora.git 8e4808736e9c181b971306cc3f05df9e61354004
+    /win32/experimental/
+    /doc/
+    /tests/
+    /examples/
+flac https://github.com/xiph/flac.git 1507800de4b70e21be71f38caa0d9079d0bc6e45
+    /doc/
+    /man/
+    /test/
+    /oss-fuzz/
+    /examples/
+libmad https://codeberg.org/tenacityteam/libmad.git 75b988215cd8f3ad194d1b398c37abcf9d7c2a1e
+libmikmod https://github.com/sezero/mikmod.git df05344d1a3e55e80ea4e43a0acb3b8f28aea3a3
+    /*
+    !/libmikmod/
+    /libmikmod/docs/
+    /libmikmod/examples/
+a52dec https://code.videolan.org/videolan/liba52.git 2f2dcf0cc641792243800ee4fe56e6cc84c45f3c
+    /doc/
+    /test/
+libmpeg2 https://code.videolan.org/videolan/libmpeg2.git 32793b52d30f07d41bbed917813a1b6ee109e3d8
+    /doc/
+    /test/
+    /vc++/
+fluidsynth https://github.com/FluidSynth/fluidsynth.git 38a823746e55b19aa703efaecd5933e214bc2d6f
+    # not used: other soundfonts
+    /sf2/
+    # not built
+    /contrib/
+    /doc/*
+    !/doc/CMakeLists.txt
+    !/doc/examples/
+    !/doc/fluidsynth.1
+    /test/manual/
+# What FluidSynth makes its tables with
+fluidsynth/gcem https://github.com/kthohr/gcem.git 012ae73c6d0a2cb09ffe86475f5c6fba3926e200
+    /binder/
+    /notebooks/
+    /docs/
+    /tests/
+# Its sounds: General MIDI (2.0.3)
+generaluser-gs https://github.com/mrbumpy409/GeneralUser-GS.git 684543d5e5efaef08d02be50dcda8d552478fa60
+    /*
+    !/GeneralUser-GS.sf2
+    !/documentation/
+    /documentation/*
+    !/documentation/LICENSE.txt

@@ -1,0 +1,13 @@
+# scummvm-pogue downloads: what Pogue downloads for the games scummvm-pogue runs.
+#
+# One line each:  <name> <version> <sha256> <min-pogue> <source> [<source> ...]
+#   name       runtime        scummvm-pogue for x86-64 (tar.xz): unpack anywhere, run scummvm-pogue, and leave data/ beside it
+#              runtime/arm64  the same for ARM64
+#   version    the release tag
+#   sha256     what the file must hash to; nothing that doesn't is used
+#   min-pogue  the oldest Pogue release the entry is for; 0 for any
+#   source     an https:// address, tried in order
+#
+# scripts/release.sh writes the entries.
+#
+# ---- entries

@@ -1,0 +1,46 @@
+diff --git a/common/formats/json.cpp b/common/formats/json.cpp
+index 9c3527b2..72aeb93b 100644
+--- a/common/formats/json.cpp
++++ b/common/formats/json.cpp
+@@ -337,7 +337,19 @@ double JSON::parseDecimal(const char **data) {
+ *
+ * @return JSONValue* Returns a pointer to a JSONValue object on success, NULL on error
+ */
++// Values in values, as far as anything goes that is meant: the text may come from anywhere
++static int s_parseDepth = 0;
++
+ JSONValue *JSONValue::parse(const char **data) {
++	if (s_parseDepth >= 64)
++		return nullptr;
++	s_parseDepth++;
++	JSONValue *value = parseValue(data);
++	s_parseDepth--;
++	return value;
++}
++
++JSONValue *JSONValue::parseValue(const char **data) {
+ 	// Is it a string?
+ 	if (**data == '"') {
+ 		String str;
+@@ -413,7 +425,8 @@ JSONValue *JSONValue::parse(const char **data) {
+ 
+ 			// Sort the expo out
+ 			double expo = JSON::parseInt(data);
+-			for (double i = 0.0; i < expo; i++)
++			// (no number is larger or smaller than this makes it)
++			for (double i = 0.0; i < expo && i < 700.0; i++)
+ 				number = neg_expo ? (number / 10.0) : (number * 10.0);
+ 			onlyInteger = false;
+ 		}
+diff --git a/common/formats/json.h b/common/formats/json.h
+index 4ede4136..c3673628 100644
+--- a/common/formats/json.h
++++ b/common/formats/json.h
+@@ -127,6 +127,7 @@ public:
+ 	String stringify(bool const prettyprint = false) const;
+ protected:
+ 	static JSONValue *parse(const char **data);
++	static JSONValue *parseValue(const char **data);
+ 
+ private:
+ 	static String stringifyString(const String &str);

@@ -1,0 +1,12 @@
+diff --git a/engines/sherlock/sound.h b/engines/sherlock/sound.h
+index 9c373865..4e72b800 100644
+--- a/engines/sherlock/sound.h
++++ b/engines/sherlock/sound.h
+@@ -25,7 +25,6 @@
+ #include "common/scummsys.h"
+ #include "common/str.h"
+ #include "audio/mixer.h"
+-#include "access/files.h"
+ 
+ namespace Sherlock {
+ 
