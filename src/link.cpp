@@ -69,7 +69,7 @@ Clock::time_point s_next_round, s_next_known;
 uint32_t Random()
 {
   static std::random_device random;
-  return random() & 0x7FFFFFFF ? random() & 0x7FFFFFFF : 1;
+  return std::max(random() & 0x7FFFFFFF, 1u);
 }
 
 void PutText(net::Writer& to, const std::string& text)
