@@ -53,9 +53,13 @@ public:
 
   bool installTimerProc(TimerProc proc, int32 interval, void* data, const Common::String& id) override
   {
+    {
+      // before it can run, as it may remove itself
+      const std::lock_guard<std::mutex> lock(changing_);
+      procs_.insert(proc);
+    }
     const bool installed = DefaultTimerManager::installTimerProc(proc, interval, data, id);
     const std::lock_guard<std::mutex> lock(changing_);
-    procs_.insert(proc);
     if (resting_)
     {
       SDL_RemoveTimer(timer_);
@@ -127,7 +131,7 @@ public:
   bool pollEvent(Common::Event& event) override { return events::Next(&event); }
 
   Common::MutexInternal* createMutex() override { return new Mutex(); }
-  // The games' clock. The timer asks for it all the time, so a long time without a question is one in which the program was
+  // The games' clock. The timer asks for it twice a second at least, so a long time without a question is one in which the program was
   // stopped as a whole, and for the game that time wasn't
   uint32 getMillis(bool) override
   {

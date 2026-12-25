@@ -188,26 +188,26 @@ stopped() {
     pid=$(pgrep -P $pid); kill -STOP "$pid"; sleep 8; kill -CONT "$pid"; wait
     [ -s "$dir/2.png" ] && ok || bad "stopped: it didn't carry on"
 }
-# While a scene stands still only the game's own loop and the sound have something to do: how often the other threads wake up
+# While a scene stands still only the game's own loop and the sound have something to do: how often each other thread wakes up
 # (without those that draw, as there is no graphics card here)
 still() {
-    local dir=$work/still i pid task before after=0 seen=0; mkdir -p "$dir"; echo "2000 quit" > "$dir/script"
+    local dir=$work/still i pid most; mkdir -p "$dir"; echo "2000 quit" > "$dir/script"
     env SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy HOME="$dir" SCUMMVM_POGUE_DATA="$dir/data" SCUMMVM_POGUE_SCRIPT="$dir/script" \
         "$program" launch "$game" --windowed > "$dir/out" 2> "$dir/err" & pid=$!
     for ((i = 0; i < 300 * slower; i++)); do grep -qs "^started" "$dir/data/log.txt" && break; sleep 0.1; done
     sleep 2
     wakes() {
-        local sum=0 number; seen=0
+        local task name
         for task in /proc/$pid/task/*; do
-            case $(cat "$task/comm") in SDLAudio* | llvmpipe*) continue;; esac
-            [ "${task##*/}" != $pid ] || continue
-            number=$(awk '/^voluntary/ {print $2}' "$task/status"); sum=$((sum + number)) seen=$((seen + 1))
-        done
-        echo $sum $seen
+            name=$(tr ' ' _ < "$task/comm")
+            case $name in SDLAudio* | llvmpipe*) continue;; esac
+            [ "${task##*/}" = $pid ] || echo "${task##*/} $name $(awk '/^voluntary/ {print $2}' "$task/status")"
+        done | sort
     }
-    read -r before seen <<< "$(wakes)"; sleep 5; read -r after seen <<< "$(wakes)"
+    wakes > "$dir/before"; sleep 5; wakes > "$dir/after"
     kill -TERM $pid; wait $pid
-    [ "$seen" -gt 1 ] && [ $((after - before)) -lt 200 ] && ok || bad "still: $((after - before)) wake-ups in 5 seconds, in $seen threads"
+    most=$(join "$dir/before" "$dir/after" | awk '{print $5 - $3, $2}' | sort -rn | head -1)
+    [ -n "$most" ] && [ "${most%% *}" -lt 30 ] && ok || bad "still: wake-ups in 5 seconds of the thread with the most: ${most:-none}"
 }
 hanging() { stuck frame 4000 <<< "50 hang frame"; log frame "ended by force"; stuck picture 4000 <<< "50 hang picture"; }
 
