@@ -27,6 +27,7 @@
 
 #include <ctime>
 #include <mutex>
+#include <set>
 
 namespace pogue {
 
@@ -43,20 +44,55 @@ private:
   SDL_Mutex* mutex_ = SDL_CreateMutex();
 };
 
+// Looks every 10 ms while the game has a timer, and hardly ever while it has none
 class Timers final : public DefaultTimerManager
 {
 public:
-  Timers()
-  {
-    timer_ = SDL_AddTimer(10, [](void* self, SDL_TimerID, Uint32 every) -> Uint32 {
-      static_cast<Timers*>(self)->handler();
-      return every;
-    }, this);
-  }
+  Timers() { Start(); }
   ~Timers() override { SDL_RemoveTimer(timer_); }
 
+  bool installTimerProc(TimerProc proc, int32 interval, void* data, const Common::String& id) override
+  {
+    const bool installed = DefaultTimerManager::installTimerProc(proc, interval, data, id);
+    const std::lock_guard<std::mutex> lock(changing_);
+    procs_.insert(proc);
+    if (resting_)
+    {
+      SDL_RemoveTimer(timer_);
+      Start();
+    }
+    return installed;
+  }
+
+  void removeTimerProc(TimerProc proc) override
+  {
+    DefaultTimerManager::removeTimerProc(proc);
+    const std::lock_guard<std::mutex> lock(changing_);
+    procs_.erase(proc);
+  }
+
 private:
+  static constexpr Uint32 EVERY = 10;
+  static constexpr Uint32 RESTING = 500; // getMillis has to be asked more often than every 2000
+
+  void Start()
+  {
+    resting_ = false;
+    timer_ = SDL_AddTimer(EVERY, [](void* self, SDL_TimerID, Uint32) -> Uint32 { return static_cast<Timers*>(self)->Look(); }, this);
+  }
+
+  Uint32 Look()
+  {
+    handler();
+    const std::lock_guard<std::mutex> lock(changing_);
+    resting_ = procs_.empty();
+    return resting_ ? RESTING : EVERY;
+  }
+
   SDL_TimerID timer_;
+  std::mutex changing_; // never held while the game's timers run
+  std::set<TimerProc> procs_;
+  bool resting_;
 };
 
 std::string s_last_error;

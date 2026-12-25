@@ -22,7 +22,7 @@ namespace {
 constexpr long PATIENCE = 2000;   // milliseconds from the wish to end until it is done by force
 constexpr long FOR_SAVE = 6000;    // and at most this much longer while a game is being saved
 constexpr uint64_t STUCK = 1000;  // a frame that takes longer
-constexpr long LOOK_EVERY = 100;
+constexpr long LOOK_EVERY = 100;  // while one does
 
 sem_t s_wanted;
 std::atomic<bool> s_ending;
@@ -68,11 +68,13 @@ void WaitForEnd()
 // A thread of its own too, as reading events can get stuck where the main thread is
 void WatchDesktop()
 {
-  for (;;)
+  for (long wait = STUCK;;)
   {
-    Sleep(LOOK_EVERY);
-    const uint64_t since = s_away_since;
-    if (!since || Now() - since < STUCK || s_ending || !s_desktop.try_lock()) continue;
+    Sleep(wait);
+    // No frame can be stuck before it is this old, and there is nothing to look for until then
+    const uint64_t since = s_away_since, now = Now(), age = since && now > since ? now - since : 0;
+    wait = age < STUCK ? long(STUCK - age) : LOOK_EVERY;
+    if (age < STUCK || s_ending || !s_desktop.try_lock()) continue;
     // Still the same frame? The events stay where they are, for the main thread if it comes back
     const auto wants_out = s_wants_out.load();
     if (s_away_since == since && wants_out)
