@@ -7,7 +7,7 @@ index 72f7a8e..d34ba26 100644
  		stream = archive.createReadStreamForMember(newPath);
  
 -		if (!stream) {
-+		// Without a file system path this would look in the current directory, which is nobody's
++		// Without a file system path this would look in the current directory
 +		if (!stream && plainFsNode) {
  			Common::FSNode fsn(newPath);
  			if (fsn.exists()) {
