@@ -28,7 +28,7 @@ image() { # NAME FOLDER STAMP OLDER-THAN...
 image scummvm-pogue-build docker build/image docker/Dockerfile
 mkdir -p build/cargo
 printf '[source.crates-io]\nreplace-with = "upstream"\n[source.upstream]\ndirectory = "%s"\n' "$PWD/upstream/crates" > build/cargo/config.toml
-libraries=$(sed '/^scummvm /,/^[^[:space:]#]/{/^scummvm /d;/^[[:space:]]/d}' upstream.txt | cat - scripts/libraries.sh | sha256sum | cut -c1-12)
+libraries=$(sed '/^scummvm /,/^[^[:space:]#]/{/^scummvm /d;/^[[:space:]]/d}' upstream.txt | cat - scripts/libraries.sh patches/SDL3/*.patch | sha256sum | cut -c1-12)
 inside() { # IMAGE COMMANDS
     docker run --rm --init --network none -u "$(id -u):$(id -g)" -e HOME=/tmp -e CARGO_HOME="$PWD/build/cargo" -e CARGO_NET_OFFLINE=true \
         -e CARGO_BUILD_JOBS="$jobs" -e RUSTFLAGS="--remap-path-prefix=$PWD/=" -v "$PWD:$PWD" -v "$PWD/upstream:$PWD/upstream:ro" -w "$PWD" "$1" bash -euo pipefail -c "$2"

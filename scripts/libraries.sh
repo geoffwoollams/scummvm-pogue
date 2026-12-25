@@ -56,7 +56,7 @@ giflib() {
 system=/usr/lib/${target:-x86_64-linux-gnu}/pkgconfig:/usr/share/pkgconfig
 mkdir -p "$out/lib" "$out/include"
 # with the system's own for the desktop and sound, which are only looked at here and opened where they are when it runs
-PKG_CONFIG_LIBDIR=$system logged sdl with_cmake sdl upstream/SDL3 -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_CAMERA=OFF -DSDL_GPU=OFF -DSDL_RENDER=OFF
+PKG_CONFIG_LIBDIR=$system logged sdl with_cmake sdl build/SDL3 -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_CAMERA=OFF -DSDL_GPU=OFF -DSDL_RENDER=OFF
 for each in 'SDL_X11 ' 'SDL_WAYLAND ' 'SDL_PULSEAUDIO ' 'SDL_PIPEWIRE ' 'SDL_ALSA ' 'SDL_LIBUDEV ' 'SDL_DBUS '; do
     grep -qE "^--   $each.*: ON" "$out/log/sdl.txt" || { echo "SDL was built without $each" >&2; rm -f "$out/log/sdl.done"; exit 1; }
 done

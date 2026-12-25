@@ -1,5 +1,5 @@
 #!/bin/bash
-# Lay a copy of upstream/scummvm into build/, with patches/ over it and src/ in it. Changes made there are lost.
+# Lay a copy of upstream/scummvm into build/, with patches/ over it and src/ in it, and one of upstream/SDL3. Changes made there are lost.
 # scripts/build.sh does this.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,6 +16,12 @@ if [ ! -e build/prepared ] || [ -n "$(find patches upstream.txt scripts/prepare.
     mkdir -p "$new/scummvm/backends/platform"
     # only files that changed, so that what is built from the others stays
     rsync -rlc --delete --chmod=D755 --executability --exclude=/backends/platform/pogue --exclude=/graphics/fonts/amigafont.cpp "$new/scummvm/" build/scummvm/
+    cp -r upstream/SDL3 "$new/"
+    for p in patches/SDL3/*.patch; do
+        echo "== $p"
+        GIT_CEILING_DIRECTORIES=$PWD/build git -C "$new/SDL3" apply --whitespace=nowarn "$PWD/$p"
+    done
+    rsync -rlEc --delete "$new/SDL3/" build/SDL3/
     touch build/prepared
 fi
 mkdir -p build/scummvm/backends/platform/pogue
