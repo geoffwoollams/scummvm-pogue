@@ -1,0 +1,14 @@
+diff --git a/common/macresman.cpp b/common/macresman.cpp
+index 72f7a8e..d34ba26 100644
+--- a/common/macresman.cpp
++++ b/common/macresman.cpp
+@@ -207,7 +207,8 @@ SeekableReadStream *MacResManager::openAppleDoubleWithAppleOrOSXNaming(Archive&
+ 		Common::Path newPath = Common::Path::joinComponents(newComponents);
+ 		stream = archive.createReadStreamForMember(newPath);
+ 
+-		if (!stream) {
++		// Without a file system path this would look in the current directory, which is nobody's
++		if (!stream && plainFsNode) {
+ 			Common::FSNode fsn(newPath);
+ 			if (fsn.exists()) {
+ 				stream = fsn.createReadStream();

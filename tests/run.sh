@@ -72,6 +72,11 @@ finding() {
     for each in empty photos music source other-game names disc; do info $each d '[]'; done
     info disc/game.iso 'd["error"]["code"]' unsupported-image
     info game 'd[0]["system"]' adventure
+    # only the game's folder is looked through, not the one the program was started in
+    if command -v strace > /dev/null; then
+        strace -f -e trace=file -o "$work/looked" "$program" info "$game" > /dev/null 2>&1
+        grep -q "$game" "$work/looked" && ! grep -q '"__MACOSX' "$work/looked" && ok || bad "info looked for files in the current folder"
+    else echo "no strace here: which folders are looked through isn't tested"; fi
     # before the first start
     env SCUMMVM_POGUE_DATA="$work/none" "$program" saves "$game" > "$work/none.json" 2> /dev/null; [ "$(json "$work/none.json" d)" = "{'saves': [], 'shared': False}" ] && ok || bad "saves before the first start"
     info photos/index.html 'd["error"]["code"]' not-a-game
