@@ -30,6 +30,25 @@ and the others find it in the game's own list. A firewall has to let UDP ports 4
 Saved games and `log.txt` live in `~/.local/share/pogue/runnerdata/scummvm-pogue/`. Nothing is ever written beside a game. When something goes wrong, see
 [Troubleshooting](https://github.com/geoffwoollams/scummvm-pogue/wiki/Troubleshooting).
 
+## Compared to ScummVM
+
+- No launcher: a game opens in a window of its own, with its own name, and the program ends when the game does.
+- One menu in every game, for controller, keyboard and mouse: save, load, volume, screenshot and quit.
+- A save is written beside the old one and takes its place only when it is whole, so a full disk or lost power keeps what was there.
+  Autosave stays out of your own slots.
+- Network games find each other without a server, and the game doesn't wait for ever for one that has gone.
+- To spare the processor and the battery, its timers rest while a game has no use for them.
+- What arrives from the network is checked before it is used, as are some kinds of damaged game files.
+- A game that stops with an error ends with a message, not a debugger.
+
+## Thanks
+
+To the [ScummVM](https://www.scummvm.org) team and everyone who has written its engines. To the developers of
+[SDL](https://libsdl.org), [FluidSynth](https://www.fluidsynth.org), [Munt](https://github.com/munt/munt),
+[ENet](http://enet.bespin.org), [FreeType](https://freetype.org), [FriBidi](https://github.com/fribidi/fribidi) and the libraries
+for pictures, sound and video in `upstream/`. The instruments of General MIDI are
+[GeneralUser GS](https://www.schristiancollins.com/generaluser) by S. Christian Collins.
+
 ## Licences
 
 scummvm-pogue's own work is under the GNU General Public License 3.0 or later ([LICENSE](LICENSE)), as is ScummVM. A release has the
@@ -41,7 +60,5 @@ says where. It is for scummvm-pogue's own work, not ScummVM's.
 
 The source of all it is made from is in `upstream/`, as its authors have it but without parts that aren't needed, each under its own licence; `upstream.txt` lists where each is
 from and which parts aren't in it. Our changes to it are in `patches/`.
-
-The instruments of General MIDI are [GeneralUser GS](https://www.schristiancollins.com/generaluser) by S. Christian Collins.
 
 There are no games in this repository or its releases. The names of games belong to their owners, who have no part in this project.
