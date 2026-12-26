@@ -51,7 +51,7 @@ for machine in $machines; do
     cd $out
     export PKG_CONFIG_LIBDIR=$PWD/$lib/lib/pkgconfig
     if ! grep -qs '$PWD/$lib/' config.mk || [ $PWD/scripts/build.sh -nt config.mk ] || [ $PWD/build/prepared -nt config.mk ]; then
-        CXX=${tool}g++ CXXFLAGS='-I$PWD/$lib/include -ffile-prefix-map=$PWD/=' LDFLAGS='-L$PWD/$lib/lib -static-libstdc++ -static-libgcc -Wl,--gc-sections -Wl,-z,relro,-z,now' ../scummvm/configure ${target:+--host=$target} --backend=pogue \
+        CXX=${tool}g++ CXXFLAGS='-I$PWD/$lib/include -ffile-prefix-map=$PWD/= -ffunction-sections -fdata-sections' LDFLAGS='-L$PWD/$lib/lib -static-libstdc++ -static-libgcc -Wl,--gc-sections -Wl,-z,relro,-z,now' ../scummvm/configure ${target:+--host=$target} --backend=pogue \
             --enable-release --disable-debug --enable-optimizations --enable-vkeybd \
             --opengl-mode=gl --disable-tts --disable-updates --disable-cloud --disable-libcurl --disable-sdlnet --disable-eventrecorder \
             --disable-imgui --disable-alsa --disable-seq-midi --disable-sndio --disable-timidity --disable-discord --disable-gtk --disable-system-dialogs \
