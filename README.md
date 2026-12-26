@@ -27,7 +27,7 @@ Moonbase Commander and Backyard Football 2002 can be played with others on a loc
 and the others find it in the game's own list. A firewall has to let UDP ports 47770 to 47777 through. More is in
 [Playing together](https://github.com/geoffwoollams/scummvm-pogue/wiki/Playing-together).
 
-Saved games and `log.txt` live in `~/.local/share/scummvm-pogue/`. Nothing is ever written beside a game. When something goes wrong, see
+Saved games and `log.txt` live in `~/.local/share/pogue/runnerdata/scummvm-pogue/`. Nothing is ever written beside a game. When something goes wrong, see
 [Troubleshooting](https://github.com/geoffwoollams/scummvm-pogue/wiki/Troubleshooting).
 
 ## Licences
