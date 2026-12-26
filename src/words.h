@@ -5,7 +5,8 @@
 
 namespace pogue {
 
-// The menu's language, by its code: en, mi, zh-CN, fr, ru, es, pt-BR, de, ja, ko, it, pl, uk, tr or en-x-pirate
+// The menu's language, by its code: en, mi, zh-CN, zh-TW, fr, ru, es, pt-BR, de, ja, ko, it, pl, uk, tr, hi, id, vi, th, ar
+// or en-x-pirate
 std::string Language();
 
 } // namespace pogue

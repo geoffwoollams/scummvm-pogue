@@ -521,7 +521,8 @@ std::string EngineLanguage()
 {
   static const std::map<std::string, std::string> names = {
     {"de", "de_DE"}, {"fr", "fr_FR"}, {"es", "es_ES"}, {"it", "it_IT"}, {"pl", "pl_PL"}, {"pt", "pt_BR"},
-    {"ru", "ru_RU"}, {"uk", "uk_UA"}, {"tr", "tr"}, {"ja", "ja"}, {"ko", "ko"}, {"zh", "zh_Hans"}};
+    {"ru", "ru_RU"}, {"uk", "uk_UA"}, {"tr", "tr"}, {"ja", "ja"}, {"ko", "ko"}, {"zh", "zh_Hans"}, {"ar", "ar"}};
+  if (Language() == "zh-TW") return "zh_Hant";
   const auto it = names.find(Language().substr(0, 2));
   return it == names.end() ? "en" : it->second;
 }

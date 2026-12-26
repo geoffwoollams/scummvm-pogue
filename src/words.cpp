@@ -32,12 +32,20 @@ const Words WORDS[] = {
   {"pl", "Utracono połączenie z komputerem, który prowadzi tę grę. Gra została zakończona.", "Nie udało się dołączyć do gry."},
   {"uk", "З’єднання з комп’ютером, на якому створено цю гру, втрачено. Гру завершено.", "Не вдалося приєднатися до гри."},
   {"tr", "Bu oyunu kuran bilgisayarla bağlantı kesildi. Oyun burada sona eriyor.", "Oyuna katılınamadı."},
+  {"zh-TW", "與建立這場遊戲的電腦之間的連線已中斷。遊戲到此結束。", "無法加入遊戲。"},
+  {"hi", "जिस कंप्यूटर पर यह गेम होस्ट किया गया था, उससे कनेक्शन टूट गया. गेम यहीं खत्म होता है.", "गेम में शामिल नहीं हुआ जा सका."},
+  {"id", "Koneksi ke komputer yang menjadi host game ini terputus. Game berakhir di sini.", "Tidak dapat bergabung ke game."},
+  {"vi", "Đã mất kết nối với máy tính mở phòng cho game này. Game kết thúc tại đây.", "Không thể tham gia game."},
+  {"th", "ขาดการเชื่อมต่อกับคอมพิวเตอร์ที่เป็นโฮสต์ของเกมนี้ เกมจบลงตรงนี้", "เข้าร่วมเกมไม่ได้"},
+  {"ar", "انقطع الاتصال بالكمبيوتر الذي يستضيف هذه اللعبة. تنتهي اللعبة هنا.", "تعذّر الانضمام إلى اللعبة."},
   {"en-x-pirate", "We’ve lost sight o’ the ship what hosts this here game. The game ends here, matey.", "Ye couldn’t board that game."},
 };
 
 const Words& Mine()
 {
   const std::string language = Language();
+  // ScummVM's windows have no Thai letters, and don't join Devanagari ones
+  if (language == "th" || language == "hi") return WORDS[0];
   for (const Words& each : WORDS)
     if (language == each.language) return each;
   return WORDS[0];
@@ -54,6 +62,10 @@ std::string Language()
     if (const char* value = std::getenv(name); wanted.empty() && value) wanted = value;
   for (const Words& each : WORDS)
     if (wanted == each.language) return wanted;
+  if (wanted.compare(0, 2, "zh") == 0)
+    for (const char* place : {"TW", "HK", "MO", "Hant"})
+      if (wanted.find(place) == 3) return "zh-TW";
+  if (wanted.compare(0, 2, "in") == 0 && (wanted.size() == 2 || !std::isalpha(static_cast<unsigned char>(wanted[2])))) return "id";
   for (const Words& each : WORDS)
     if (wanted.size() >= 2 && !std::strncmp(wanted.c_str(), each.language, 2) && (wanted.size() == 2 || !std::isalpha(static_cast<unsigned char>(wanted[2])))) return each.language;
   return "en";
