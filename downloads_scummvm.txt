@@ -11,3 +11,5 @@
 # scripts/release.sh writes the entries.
 #
 # ---- entries
+
+runtime v0.1.0 6daf0640a95e2e90d499d80069e194727d335bec786dcf4f122b2f0d0e2cf230 0 https://github.com/geoffwoollams/scummvm-pogue/releases/download/v0.1.0/scummvm-pogue-x86_64.tar.xz
