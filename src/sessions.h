@@ -38,6 +38,7 @@ bool Next(Session* found);
 // What to tell the player, in the menu's language
 const char* LostHost();
 const char* CantJoin();
+const char* CantCreate();
 
 } // namespace sessions
 

@@ -5,6 +5,7 @@ MODULE_OBJS := \
 	events.o \
 	graphics.o \
 	input.o \
+	letters.o \
 	library.o \
 	link.o \
 	main.o \
