@@ -1,0 +1,34 @@
+diff --git a/backends/fs/stdiostream.cpp b/backends/fs/stdiostream.cpp
+index b05a363..3e5942b 100644
+--- a/backends/fs/stdiostream.cpp
++++ b/backends/fs/stdiostream.cpp
+@@ -34,6 +34,9 @@
+ // Include this after windows.h so we don't get a warning for redefining ARRAYSIZE
+ #include "backends/fs/stdiostream.h"
+ #include "common/textconsole.h"
++#ifdef POGUE_BACKEND
++#include "backends/platform/pogue/watch.h"
++#endif
+ 
+ #if defined(POSIX)
+ #include <unistd.h>
+@@ -80,6 +83,9 @@ StdioStream::~StdioStream() {
+ 	}
+ 
+ 	delete _path;
++#ifdef POGUE_BACKEND
++	pogue::watch::Writing(false);
++#endif
+ }
+ 
+ bool StdioStream::moveFile(const Common::String &src, const Common::String &dst) {
+@@ -233,6 +239,9 @@ StdioStream *StdioStream::makeFromPathHelper(const Common::String &path, WriteMo
+ 	// when closing it
+ 	if (writeMode == WriteMode_WriteAtomic) {
+ 		stream->_path = new Common::String(path);
++#ifdef POGUE_BACKEND
++		pogue::watch::Writing(true);
++#endif
+ 	}
+ #endif
+ 

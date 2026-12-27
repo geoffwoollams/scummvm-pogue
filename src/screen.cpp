@@ -60,6 +60,26 @@ video::Rect Screen::Picture() const
   return {rect.left, rect.top, rect.width(), rect.height()};
 }
 
+void Screen::copyRectToScreen(const void* pixels, int pitch, int x, int y, int width, int height)
+{
+  given_ = true;
+  OpenGLGraphicsManager::copyRectToScreen(pixels, pitch, x, y, width, height);
+}
+
+void Screen::setPalette(const byte* colours, uint start, uint count)
+{
+  given_ = true;
+  OpenGLGraphicsManager::setPalette(colours, start, count);
+}
+
+void Screen::updateScreen()
+{
+  OpenGLGraphicsManager::updateScreen();
+  // Nothing of it was new, so nothing was drawn
+  if (given_) SamePicture();
+  given_ = false;
+}
+
 bool Screen::lockMouse(bool lock) { return events::LockMouse(lock); }
 
 void Screen::setSystemMousePosition(int x, int y) { events::WarpMouse(x, y, convertWindowToVirtual(x, y)); }
@@ -75,6 +95,10 @@ bool Screen::loadVideoMode(uint, uint, bool, int)
   return true;
 }
 
-void Screen::refreshScreen() { Present(); }
+void Screen::refreshScreen()
+{
+  given_ = false;
+  Present();
+}
 
 } // namespace pogue

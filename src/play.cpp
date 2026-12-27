@@ -52,6 +52,7 @@ namespace {
 constexpr int SLOTS = 10;
 constexpr uint64_t TURN = 1'000'000'000 / 60; // of a script
 constexpr uint64_t OFTEN = 15;                // milliseconds between pictures of the menu alone
+constexpr uint64_t HELD_BACK = 1'500;         // of slow pictures in a row, in which there may be one hitch or another
 constexpr uint64_t ANSWER_WITHIN = 10'000;    // for a save asked of an engine that is busy
 
 std::string s_hang; // for tests: where the main thread gets stuck, as by a mistake in an engine or a driver
@@ -79,8 +80,10 @@ struct Runner
   uint64_t check_at = 0;
   bool dirty = false;       // the menu has changed
   uint64_t shown_at = 0;
+  uint64_t turn_at = 0; // the display's last turn that a picture took, in nanoseconds
   bool vsync = false;
-  int slow = 0;
+  bool held_back = false; // so it goes without the display's rhythm
+  uint64_t slow = 0;      // milliseconds
   int pictures = 0;
   uint64_t counted_at = 0;
   uint64_t looked_at = 0;
@@ -317,6 +320,13 @@ void DoEvent(const SDL_Event& event)
     events::Add(changed);
   }
   if (!input::Ours(event)) return;
+  if (r.held_back && (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_RESTORED || event.type == SDL_EVENT_WINDOW_SHOWN))
+  {
+    // It is seen again
+    r.held_back = false, r.vsync = true, r.slow = 0;
+    video::SetVsync(true);
+    Log("pace: the display's again");
+  }
   if (event.type == SDL_EVENT_WINDOW_EXPOSED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) r.dirty = true;
   if (event.type == SDL_EVENT_KEY_DOWN && (event.key.scancode == SDL_SCANCODE_F11 ||
                                            (event.key.scancode == SDL_SCANCODE_RETURN && event.key.mod & SDL_KMOD_ALT)))
@@ -709,16 +719,31 @@ void Present()
   pogue_overlay_gl_draw(r.gl, r.overlay, width, height);
   video::End();
   const uint64_t before = SDL_GetTicks();
-  HangHere("picture");
-  video::Show();
+  {
+    // A driver that is stuck doesn't keep the player from closing the window
+    const watch::Away away;
+    HangHere("picture");
+    video::Show();
+  }
   const uint64_t now = SDL_GetTicks();
   // A window that isn't seen can be held back by the desktop, and the game's clock runs on
-  r.slow = now - before > 60 ? r.slow + 1 : 0;
-  if (r.vsync && r.slow > 3) r.vsync = false, video::SetVsync(false), Log("pace: without the display's");
+  r.slow = now - before > 60 ? r.slow + (now - before) : 0;
+  if (r.vsync && r.slow > HELD_BACK) r.vsync = false, r.held_back = true, video::SetVsync(false), Log("pace: without the display's");
   r.shown_at = now;
+  r.turn_at = SDL_GetTicksNS();
   r.dirty = false;
   ++r.pictures;
   graphics::Works();
+}
+
+void SamePicture()
+{
+  const Here here;
+  if (!here.main || !r.vsync) return;
+  const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(video::Window()));
+  const uint64_t turn = uint64_t(1e9 / (mode && mode->refresh_rate > 1 ? mode->refresh_rate : 60)), now = SDL_GetTicksNS();
+  if (now < r.turn_at + turn) SDL_DelayNS(r.turn_at + turn - now);
+  r.turn_at = std::max(r.turn_at + turn, now);
 }
 
 void Update()

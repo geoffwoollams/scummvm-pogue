@@ -209,7 +209,25 @@ still() {
     most=$(join "$dir/before" "$dir/after" | awk '{print $5 - $3, $2}' | sort -rn | head -1)
     [ -n "$most" ] && [ "${most%% *}" -lt 30 ] && ok || bad "still: wake-ups in 5 seconds of the thread with the most: ${most:-none}"
 }
-hanging() { stuck frame 4000 <<< "50 hang frame"; log frame "ended by force"; stuck picture 4000 <<< "50 hang picture"; }
+hanging() {
+    stuck frame 4000 <<< "50 hang frame"; log frame "ended by force"; stuck picture 4000 <<< "50 hang picture"
+    # the window is closed while the driver is stuck
+    play picture-close "$game" 0 <<< "50 later 0.5 close
+51 hang picture"
+    log picture-close "ended by force"
+}
+
+# A game that is told to end saves itself, on a disk that is slow: all of that is waited for, and what comes after it
+slow() {
+    local dir=$work/slow; mkdir -p "$dir"
+    command -v gcc > /dev/null || { echo "no gcc here: a slow disk isn't tested"; return; }
+    gcc -shared -fPIC tests/slow.c -o "$dir/slow.so" -ldl || { bad "tests/slow.c isn't built"; return; }
+    SLOW_FILE=$dir/was LD_PRELOAD=$dir/slow.so play slow "$game" 0 <<< "700 term"
+    [ -e "$dir/was" ] && ok || bad "slow: nothing was slow"
+    log slow "^ended"
+    grep -q "by force" "$dir/data/log.txt" && bad "slow: ended by force" || ok
+    [ -z "$(find "$dir/data/saves" -name '*.tmp')" ] && [ -n "$(find "$dir/data/saves" -type f -size +0)" ] && ok || bad "slow: the save isn't whole"
+}
 
 # As a part of another program's window
 inside() {
@@ -244,7 +262,7 @@ searching() {
     said=$(unshare --map-current-user --keep-caps -mn bash -c "ip link set lo up; LAN_TEST_TAILSCALE=/nonexistent timeout 60 '$work/sessions'" 2>&1) && ok || bad "${said:0:2000}"
 }
 
-part 1 finding; part 2 saving; part 3 menu; part 4 wrong; part 5 twice; part 6 hanging; part 7 searching; part 8 stopped; part 9 inside; part 10 late; part 11 still
+part 1 finding; part 2 saving; part 3 menu; part 4 wrong; part 5 twice; part 6 hanging; part 7 searching; part 8 stopped; part 9 inside; part 10 late; part 11 still; part 12 slow
 wait
 passed=0 failed=0
 [ "$(state_of)" = "$before" ] && ok || bad "something was written beside a game"

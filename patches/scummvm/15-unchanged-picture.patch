@@ -1,0 +1,53 @@
+diff --git a/backends/graphics/opengl/opengl-graphics.cpp b/backends/graphics/opengl/opengl-graphics.cpp
+index 459563a..37f88cf 100644
+--- a/backends/graphics/opengl/opengl-graphics.cpp
++++ b/backends/graphics/opengl/opengl-graphics.cpp
+@@ -1447,6 +1447,8 @@ void OpenGLGraphicsManager::setPalette(const byte *colors, uint start, uint num)
+ 	assert(_gameScreen);
+ 	assert(_gameScreen->hasPalette());
+ 
++	if (memcmp(_gamePalette + start * 3, colors, num * 3) == 0)
++		return;
+ 	memcpy(_gamePalette + start * 3, colors, num * 3);
+ 	_gameScreen->setPalette(start, num, colors);
+ 
+diff --git a/backends/graphics/opengl/texture.cpp b/backends/graphics/opengl/texture.cpp
+index 77656b8..50b46d3 100644
+--- a/backends/graphics/opengl/texture.cpp
++++ b/backends/graphics/opengl/texture.cpp
+@@ -52,22 +52,24 @@ void Surface::copyRectToTexture(uint x, uint y, uint w, uint h, const void *srcP
+ 	assert(x + w <= (uint)dstSurf->w);
+ 	assert(y + h <= (uint)dstSurf->h);
+ 
+-	addDirtyArea(Common::Rect(x, y, x + w, y + h));
+-
+ 	const byte *src = (const byte *)srcPtr;
+ 	byte *dst = (byte *)dstSurf->getBasePtr(x, y);
+ 	const uint pitch = dstSurf->pitch;
+-	const uint bytesPerPixel = dstSurf->format.bytesPerPixel;
+-
+-	if (srcPitch == pitch && x == 0 && w == (uint)dstSurf->w) {
+-		memcpy(dst, src, h * pitch);
+-	} else {
+-		while (h-- > 0) {
+-			memcpy(dst, src, w * bytesPerPixel);
+-			dst += pitch;
+-			src += srcPitch;
++	const uint rowBytes = w * dstSurf->format.bytesPerPixel;
++
++	// Many games copy the whole picture though little or nothing of it is new. Only the rows that are have to be drawn
++	uint first = h, last = 0;
++	for (uint row = 0; row < h; ++row) {
++		if (memcmp(dst, src, rowBytes) != 0) {
++			memcpy(dst, src, rowBytes);
++			first = MIN(first, row);
++			last = row;
+ 		}
++		dst += pitch;
++		src += srcPitch;
+ 	}
++	if (first < h)
++		addDirtyArea(Common::Rect(x, y + first, x + w, y + last + 1));
+ }
+ 
+ void Surface::fill(uint32 color) {

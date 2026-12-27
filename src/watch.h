@@ -15,6 +15,8 @@ void End(int status = 0);
 bool Ending();
 // A game is being saved: that is waited for
 void Saving(bool saving);
+// A file that takes another's place once it is whole is begun, or done with. That is waited for too
+void Writing(bool writing);
 
 // While one of these lives, the main thread uses neither SDL's window and events nor the overlay. When that takes longer
 // than a second, they are looked at in its place

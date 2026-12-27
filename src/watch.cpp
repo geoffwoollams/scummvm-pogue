@@ -20,7 +20,7 @@ namespace pogue::watch {
 namespace {
 
 constexpr long PATIENCE = 2000;   // milliseconds from the wish to end until it is done by force
-constexpr long FOR_SAVE = 6000;    // and at most this much longer while a game is being saved
+constexpr long FOR_SAVE = 6000;    // and at most this much longer for games that are being saved
 constexpr uint64_t STUCK = 1000;  // a frame that takes longer
 constexpr long LOOK_EVERY = 100;  // while one does
 
@@ -28,6 +28,7 @@ sem_t s_wanted;
 std::atomic<bool> s_ending;
 std::atomic<int> s_status;
 std::atomic<bool> s_saving;
+std::atomic<int> s_writing; // files that aren't whole yet
 
 // Held by the main thread, but for when it is Away
 std::mutex s_desktop;
@@ -60,8 +61,12 @@ void EndByForce()
 void WaitForEnd()
 {
   while (sem_wait(&s_wanted)) {}
-  Sleep(PATIENCE);
-  for (long waited = 0; s_saving && waited < FOR_SAVE; waited += 20) Sleep(20);
+  // After a save on a slow disk there is still the rest of the end to come
+  for (long waited = 0, idle = 0; idle < PATIENCE && waited < PATIENCE + FOR_SAVE; waited += 20)
+  {
+    Sleep(20);
+    idle = s_saving || s_writing > 0 ? 0 : idle + 20;
+  }
   EndByForce();
 }
 
@@ -113,6 +118,7 @@ void End(int status)
 
 bool Ending() { return s_ending; }
 void Saving(bool saving) { s_saving = saving; }
+void Writing(bool writing) { s_writing += writing ? 1 : -1; }
 
 Away::Away()
 {

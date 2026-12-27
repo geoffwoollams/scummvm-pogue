@@ -28,6 +28,8 @@ struct Here
 void Update();
 // Shows what has been drawn
 void Present();
+// In place of that for a picture like the last one: it takes as long, as an engine may count on
+void SamePicture();
 // Where in the window the game is
 video::Rect PictureArea();
 // Whether an engine should come to where it can be saved, loaded or stopped: it is asked for its menu then

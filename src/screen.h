@@ -26,6 +26,9 @@ public:
   int GameWidth() const { return getWidth(); }
   int GameHeight() const { return getHeight(); }
 
+  void copyRectToScreen(const void* pixels, int pitch, int x, int y, int width, int height) override;
+  void setPalette(const byte* colours, uint start, uint count) override;
+  void updateScreen() override;
   bool lockMouse(bool lock) override;
   void setSystemMousePosition(int x, int y) override;
   void displayMessageOnOSD(const Common::U32String& message) override;
@@ -33,6 +36,9 @@ public:
 protected:
   bool loadVideoMode(uint width, uint height, bool resizable, int antialiasing) override;
   void refreshScreen() override;
+
+private:
+  bool given_ = false; // something was, since the last picture
 };
 
 } // namespace pogue
