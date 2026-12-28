@@ -85,7 +85,7 @@ scummvm https://github.com/scummvm/scummvm.git 7d2709da5136866589f7602f5f5a7b17d
     /engines/access/
     /engines/awe/
     /engines/mads/
-SDL3 https://github.com/libsdl-org/SDL.git 147a8ee32dbf9ac02f3794964490687b6bbda1bc
+SDL3 https://github.com/libsdl-org/SDL.git 4efb4a0d95e8187a77f2574d197e6843e483c5bf
     /*.md
     !/README.md
     !/CREDITS.md
@@ -109,7 +109,7 @@ pogue-overlay https://github.com/geoffwoollams/pogue-overlay.git 087f3bf14640197
 crates https://crates.io pogue-overlay/core/Cargo.lock
     /flate2-*/AGENTS.md
     /zlib-rs-*/src/deflate/test-data/paper-100k.pdf
-zlib https://github.com/madler/zlib.git da607da739fa6047df13e66a2af6b8bec7c2a498
+zlib https://github.com/madler/zlib.git 99623ef7097352da7993ba614161fd6a311e046e
     /contrib/
     /doc/
     /examples/
@@ -140,9 +140,9 @@ fribidi https://github.com/fribidi/fribidi.git 15393e4937aa95bcf865d92143735746a
     /test/
     /doc/
     /bin/
-ogg https://github.com/xiph/ogg.git be05b13e98b048f0b5a0f5fa8ce514d56db5f822
+ogg https://github.com/xiph/ogg.git 06a5e0262cdc28aa4ae6797627a783b5010440f0
     /doc/
-vorbis https://github.com/xiph/vorbis.git 0657aee69dec8508a0011f47f3b69d7538e9d262
+vorbis https://github.com/xiph/vorbis.git 1b75110b5a2754ba1931d82dd83cb822b266a21d
     /doc/
     /test/
     /vq/

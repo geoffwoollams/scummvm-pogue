@@ -68,7 +68,7 @@ logged giflib giflib
 logged freetype with_cmake freetype upstream/freetype -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON -DFT_DISABLE_BZIP2=ON -DFT_REQUIRE_ZLIB=ON -DFT_REQUIRE_PNG=ON
 logged fribidi with_configure fribidi --disable-deprecated
 logged ogg with_cmake ogg upstream/ogg -DBUILD_TESTING=OFF -DINSTALL_DOCS=OFF
-logged vorbis with_cmake vorbis upstream/vorbis
+logged vorbis with_cmake vorbis upstream/vorbis -DBUILD_TESTING=OFF
 logged theora with_configure theora --disable-examples --disable-encode --disable-spec --disable-doc --with-ogg="$out"
 logged flac with_cmake flac upstream/flac -DBUILD_CXXLIBS=OFF -DBUILD_PROGRAMS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DBUILD_DOCS=OFF -DINSTALL_MANPAGES=OFF
 logged libmad with_cmake libmad upstream/libmad -DEXAMPLE=OFF
