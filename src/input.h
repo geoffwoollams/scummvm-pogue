@@ -3,6 +3,8 @@
 
 #include "common.h"
 
+#include <pogue_overlay_sdl3.h>
+
 #include <SDL3/SDL.h>
 
 namespace pogue {
@@ -17,6 +19,8 @@ namespace input {
 
 // Before SDL starts
 void Prepare();
+// After that, and before SDL looks for controllers. The helper has SDL keep to those that are this copy's now
+void Share(PogueOverlaySDL3* helper);
 void Open();
 void Close();
 

@@ -13,6 +13,7 @@ MODULE_OBJS := \
 	peers.o \
 	play.o \
 	pogue_overlay_gl.o \
+	pogue_controllers.o \
 	pogue_overlay_sdl3.o \
 	screen.o \
 	script.o \

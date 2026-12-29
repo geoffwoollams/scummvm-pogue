@@ -23,6 +23,7 @@ struct Device
 std::set<std::string> s_players; // the ids of the devices --player names
 std::map<SDL_JoystickID, Device> s_devices; // 0: the keyboard
 bool s_only; // the devices of s_players, and no others
+PogueOverlaySDL3* s_helper;
 
 // Every controller seen since the start, also one that is unplugged now: its id waits for it
 struct Known
@@ -252,6 +253,16 @@ void Prepare()
   if (s_only) SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1", SDL_HINT_OVERRIDE);
 }
 
+void Share(PogueOverlaySDL3* helper)
+{
+  s_helper = helper;
+  if (!s_only) return;
+  std::vector<const char*> ids;
+  for (const auto& id : s_players) ids.push_back(id.c_str());
+  static const char* none;
+  pogue_overlay_sdl3_give(helper, ids.empty() ? &none : ids.data(), int(ids.size()));
+}
+
 void Open()
 {
   if (HasKeyboard()) s_devices[0].id = "keyboard";
@@ -310,7 +321,7 @@ float Axis(SDL_GamepadAxis axis)
 {
   int most = 0;
   for (const auto& [id, device] : s_devices)
-    if (const int value = device.gamepad ? SDL_GetGamepadAxis(device.gamepad, axis) : 0; std::abs(value) > std::abs(most)) most = value;
+    if (const int value = device.gamepad && pogue_overlay_sdl3_hears(s_helper, id) ? SDL_GetGamepadAxis(device.gamepad, axis) : 0; std::abs(value) > std::abs(most)) most = value;
   return float(most) / 32767;
 }
 

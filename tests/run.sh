@@ -239,6 +239,16 @@ inside() {
     [[ $passed$failed =~ ^[0-9]+$ ]] || passed=0 failed=1
 }
 
+# Several copies side by side: each made-up controller (pads.c) is for one of them
+players() {
+    command -v xvfb-run > /dev/null && command -v cc > /dev/null || { echo "no xvfb-run or no C compiler here: whose the controllers are isn't tested"; return; }
+    cc -shared -fPIC -O1 tests/pads.c -o "$work/pads.so" || { bad "tests/pads.c isn't built"; return; }
+    mkdir "$work/players"
+    SCREEN=1920x1080 timeout -k 5 $((300 * slower)) tests/hidden-desktop.sh x11 python3 -I tests/players.py "$program" "$game" "$work/players" "$work/pads.so" > "$work/players/said" 2>&1
+    grep -v '^[0-9]* [0-9]*$' "$work/players/said"
+    read -r passed failed <<< "$(grep '^[0-9]* [0-9]*$' "$work/players/said" || echo "0 1")"
+}
+
 # The window's first event is read by another thread before libdecor, which draws the window's frame on some desktops, looks for it
 late() {
     local dir=$work/late; mkdir -p "$dir"
@@ -262,7 +272,7 @@ searching() {
     said=$(unshare --map-current-user --keep-caps -mn bash -c "ip link set lo up; LAN_TEST_TAILSCALE=/nonexistent timeout 60 '$work/sessions'" 2>&1) && ok || bad "${said:0:2000}"
 }
 
-part 1 finding; part 2 saving; part 3 menu; part 4 wrong; part 5 twice; part 6 hanging; part 7 searching; part 8 stopped; part 9 inside; part 10 late; part 11 still; part 12 slow
+part 1 finding; part 2 saving; part 3 menu; part 4 wrong; part 5 twice; part 6 hanging; part 7 searching; part 8 stopped; part 9 inside; part 10 late; part 11 still; part 12 slow; part 13 players
 wait
 passed=0 failed=0
 [ "$(state_of)" = "$before" ] && ok || bad "something was written beside a game"
