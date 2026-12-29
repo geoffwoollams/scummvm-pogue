@@ -20,6 +20,9 @@ scummvm-pogue launch "My Games/A Game" --set screen=scanlines
 A game is a folder with its files. The other commands and options, the keys, and the games that need one more file are in
 [Using it without Pogue](https://github.com/geoffwoollams/scummvm-pogue/wiki/Using-it-without-Pogue), and all the settings in [Settings](https://github.com/geoffwoollams/scummvm-pogue/wiki/Settings).
 
+`scummvm-pogue update` gets the newest release and puts it in place of this one; saves and settings stay. Pogue updates
+the copy it has by itself.
+
 The menu (save, load, volume, screenshot, quit) opens with View+B on a controller or Shift+Esc. F11 or Alt+Enter goes in and out of full
 screen. The left stick of a controller moves the pointer.
 

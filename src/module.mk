@@ -15,6 +15,7 @@ MODULE_OBJS := \
 	pogue_overlay_gl.o \
 	pogue_controllers.o \
 	pogue_overlay_sdl3.o \
+	pogue_update.o \
 	screen.o \
 	script.o \
 	settings.o \

@@ -82,6 +82,9 @@ finding() {
     info photos/index.html 'd["error"]["code"]' not-a-game
     info nothing-here 'd["error"]["code"]' missing
     "$program" version > /dev/null && ok || bad version
+    "$program" update now 2> /dev/null; [ $? = 2 ] && ok || bad "update takes nothing else"
+    mkdir -p "$work/pogue/a/runtime"; cp "$program" "$work/pogue/a/runtime/scummvm-pogue"
+    got=$("$work/pogue/a/runtime/scummvm-pogue" update 2>&1); [ "$? $got" = "1 scummvm-pogue: this one belongs to Pogue, which updates it" ] && ok || bad "update of Pogue's own copy: $got"
     "$program" settings > "$work/settings.json"; [ "$(json "$work/settings.json" '[x["default"] for x in d if x["name"] == "--only-players"]')" = "['off']" ] && ok || bad "settings"
 }
 # It is red, and green from its hundredth round on; a saved game goes back
