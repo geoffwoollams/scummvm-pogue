@@ -26,5 +26,5 @@ if [ ! -e build/prepared ] || [ -n "$(find patches upstream.txt scripts/prepare.
 fi
 mkdir -p build/scummvm/backends/platform/pogue
 rsync -rlc --delete --exclude=/amigafont.cpp --exclude=/shaders src/ upstream/pogue-overlay/{sdl3/pogue_overlay_sdl3,controllers/pogue_controllers,update/pogue_update}.[ch] \
-    upstream/pogue-overlay/examples/pogue_overlay_gl.[ch] upstream/pogue-overlay/include/pogue_overlay.h build/scummvm/backends/platform/pogue/
+    upstream/pogue-overlay/update/zstddeclib.c upstream/pogue-overlay/examples/pogue_overlay_gl.[ch] upstream/pogue-overlay/include/pogue_overlay.h build/scummvm/backends/platform/pogue/
 rsync -c src/amigafont.cpp build/scummvm/graphics/fonts/
