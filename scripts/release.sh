@@ -11,6 +11,9 @@ tag=$1 out=dist/$1
 upstream/pogue-overlay/update/release_deltas.py --check || exit 1
 scripts/prepare.sh
 scripts/build.sh $([ -n "$arm64" ] || echo --x86_64)
+# for resolving crash reports later
+scripts/keep-unstripped.sh "$tag" build/x86_64/scummvm=scummvm-pogue=dist/scummvm-pogue/scummvm-pogue \
+    ${arm64:+build/aarch64/scummvm=aarch64/scummvm-pogue=dist/aarch64/scummvm-pogue/scummvm-pogue}
 tests/run.sh
 [ -z "$arm64" ] || tests/aarch64.sh
 work=$(mktemp -d)
