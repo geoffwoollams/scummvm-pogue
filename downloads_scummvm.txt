@@ -12,4 +12,5 @@
 #
 # ---- entries
 
-runtime scummvm-pogue2 d298317e82c4169ba4087bac02f28c0dd613122ad29d435df5f6e4cbff620cc5 0 https://github.com/geoffwoollams/scummvm-pogue/releases/download/scummvm-pogue2/scummvm-pogue-x86_64.tar.xz
+runtime scummvm-pogue3 94412e87bdee37a08ab342c93fad5fc87afc21584fe592be33001ad67f1dc4c1 0 https://github.com/geoffwoollams/scummvm-pogue/releases/download/scummvm-pogue3/scummvm-pogue-x86_64.tar.xz
+#contents 94412e87bdee37a08ab342c93fad5fc87afc21584fe592be33001ad67f1dc4c1 40b029d6f08a4a8b9595067198ba259270d743873bbaf56dd80a7a5cca605b8e
